@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Diagnostyka wiadomości</string>
+    <string name="msg_intro">Sprawdza, co ten telefon i jego karty SIM dają aplikacji do wiadomości: ustawienia SMS i MMS operatora, podział tekstu na części, sieć, kodery multimediów i aplikacje obsługujące wiadomości. Z wiadomości i kontaktów odczytywane są tylko liczby, nigdy numery, nazwy ani treść.</string>
+    <string name="button_allow">Zezwól na dostęp</string>
+    <string name="button_read">Odczytaj możliwości telefonu</string>
+    <string name="msg_report">Raport: %1$s</string>
+
+    <!-- Access -->
+    <string name="label_section_phone">Telefon i karty SIM</string>
+    <string name="label_section_own_numbers">Własne numery</string>
+    <string name="label_section_messages">Wiadomości</string>
+    <string name="label_section_contacts">Kontakty</string>
+    <string name="msg_access_granted">%1$s – dostęp przyznany</string>
+    <string name="msg_access_missing">%1$s – brak dostępu</string>
+    <string name="msg_sms_restricted">Android udostępnia wiadomości tylko aplikacji zainstalowanej z zezwoleniem na uprawnienia zastrzeżone. Bez niego odczyt pomija wiadomości.</string>
+
+    <!-- Summary -->
+    <string name="label_yes">tak</string>
+    <string name="label_no">nie</string>
+    <string name="label_none">brak</string>
+    <string name="msg_summary_android">Android %1$s (API %2$s), kompilacja: %3$s</string>
+    <string name="msg_summary_apps">Aplikacja SMS: %1$s, aplikacja telefonu: %2$s</string>
+    <string name="msg_summary_sim">SIM %1$s (%2$s): własny numer: %3$s, dane komórkowe: %4$s, SMS przez IMS: %5$s</string>
+    <string name="msg_summary_mms">MMS na SIM %1$s: do %2$s KB, obraz do %3$s × %4$s px, MMS grupowe: %5$s, raporty doręczenia SMS: %6$s, MMS: %7$s</string>
+    <string name="msg_summary_encoding">Jedna część SMS: %1$s znaków, z polską literą: %2$s</string>
+    <string name="msg_summary_messages">Rozmowy: %1$s (grupowe: %2$d, w archiwum: %3$s), SMS: %4$s, MMS: %5$s, MMS do pobrania: %6$s</string>
+    <string name="msg_summary_sent">Wysłane SMS: %1$s, w Unicode: %2$s, z polskimi literami: %3$s, mniej części bez nich: %4$s</string>
+    <string name="msg_summary_parts">Załączniki MMS: %1$s</string>
+    <string name="msg_summary_addresses">Adresy w rozmowach: %1$s, w kontaktach: %2$s, nazwy nadawców: %3$d, numery skrócone: %4$d</string>
+    <string name="msg_summary_encoders">Kodery: H.263: %1$s, H.264: %2$s, AMR: %3$s</string>
+    <string name="msg_summary_bubbles">Dymki rozmów: %1$s</string>
+    <string name="msg_summary_no_access">%1$s – brak dostępu</string>
+    <string name="msg_summary_error">%1$s – błąd: %2$s</string>
+</resources>
