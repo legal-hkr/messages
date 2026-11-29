@@ -20,42 +20,88 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import sh.hnet.messages.DisplaySettings
+import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.R
 import sh.hnet.messages.about.WhatsNew
+import sh.hnet.messages.phone.Access
+import sh.hnet.messages.ui.components.LocalAvatarColors
+import sh.hnet.messages.ui.components.LocalLastFirst
+import sh.hnet.messages.ui.components.LocalSnackbars
+import sh.hnet.messages.ui.conversation.ConversationScreen
+import sh.hnet.messages.ui.conversation.ConversationViewModel
+import sh.hnet.messages.ui.conversation.DetailsScreen
+import sh.hnet.messages.ui.list.ConversationListScreen
 import sh.hnet.messages.ui.settings.AboutScreen
 import sh.hnet.messages.ui.settings.AppLicenseScreen
+import sh.hnet.messages.ui.settings.AppearanceScreen
 import sh.hnet.messages.ui.settings.LanguageScreen
 import sh.hnet.messages.ui.settings.LicensesScreen
 import sh.hnet.messages.ui.settings.ResetScreen
 import sh.hnet.messages.ui.settings.SettingsRootScreen
 import sh.hnet.messages.ui.settings.WhatsNewScreen
+import sh.hnet.messages.ui.welcome.WizardScreen
 
-/** The app's shell: one back stack with the conversation list's place at its root (it comes with the handoff), Settings opened over it, snackbars. */
+/**
+ * The app's shell: the first-run wizard until it is done, then one back stack with the conversation list at its root and conversations, details and Settings over it; snackbars. A conversation an intent asked for ([request]) opens over the list, so Back returns to the list, not to the other app (SPEC §3.1).
+ */
 @Composable
-fun MessagesApp() {
+fun MessagesApp(request: OpenRequest?) {
+    val app = LocalContext.current.applicationContext as MessagesApplication
     val stack = rememberNavBackStack(Screen.Home)
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
-
+    val scope = rememberCoroutineScope()
+    val display by app.preferences.display.collectAsStateWithLifecycle(DisplaySettings())
     val snackbars = remember { SnackbarHostState() }
-    // After an update, once: "Updated to x.y.z" with What's new (as ComfyChair)
+
+    // The first run: the wizard instead of the app until it is done
+    var wizard by rememberSaveable { mutableStateOf(!Access.wizardDone(app)) }
+
+    // A conversation asked for from outside: its thread found (or made, for addresses without one) off the main thread, then opened over the list
+    var handled by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(request, wizard) {
+        val current = request ?: return@LaunchedEffect
+        if (wizard || current.id == handled) return@LaunchedEffect
+        handled = current.id
+        val threadId = current.threadId ?: withContext(Dispatchers.IO) {
+            runCatching { app.store.threadFor(current.addresses.toSet()) }.getOrNull()
+        } ?: return@LaunchedEffect
+        openConversation(stack, threadId)
+    }
+
+    // After an update, once: "Updated to x.y.z" with What's new (as ComfyChair); not over the wizard (the family's snackbar decision)
     val updatedTo = stringResource(R.string.whats_new_updated_snackbar)
     val whatsNew = stringResource(R.string.whats_new_title)
-    val appContext = LocalContext.current.applicationContext
-    LaunchedEffect(Unit) {
-        val version = WhatsNew.takeUpdateNotice(appContext) ?: return@LaunchedEffect
+    LaunchedEffect(wizard) {
+        if (wizard) return@LaunchedEffect
+        val version = WhatsNew.takeUpdateNotice(app) ?: return@LaunchedEffect
         if (snackbars.showSnackbar(updatedTo.format(version), actionLabel = whatsNew, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
             while (stack.size > 1) stack.removeAt(stack.lastIndex)
             stack.add(Screen.Settings)
@@ -64,63 +110,97 @@ fun MessagesApp() {
         }
     }
 
+    if (wizard) {
+        WizardScreen(onDone = {
+            Access.markWizardDone(app)
+            wizard = false
+        })
+        return
+    }
+
     val motion = MaterialTheme.motionScheme
     val spatial: FiniteAnimationSpec<IntOffset> = motion.defaultSpatialSpec()
     val effects: FiniteAnimationSpec<Float> = motion.defaultEffectsSpec()
     val fastEffects: FiniteAnimationSpec<Float> = motion.fastEffectsSpec()
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() }
-
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = {
-            SnackbarHost(snackbars) { data ->
-                Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp))
-            }
-        },
-    ) { padding ->
-        NavDisplay(
-            backStack = stack,
-            onBack = back,
-            // No bars here (the pages bring their own), so this is only the snackbar's room: none
-            modifier = Modifier.fillMaxSize().padding(padding),
-            entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>()),
-            // Shared axis X between a page and the pages it opens
-            transitionSpec = {
-                (slideInHorizontally(spatial) { shift } + fadeIn(effects)) togetherWith
-                    (slideOutHorizontally(spatial) { -shift } + fadeOut(fastEffects))
-            },
-            popTransitionSpec = {
-                (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
-                    (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
-            },
-            predictivePopTransitionSpec = {
-                (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
-                    (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
-            },
-            entryProvider = entryProvider {
-                entry<Screen.Home> { PlaceholderScreen(stringResource(R.string.app_name), onOpenSettings = { stack.add(Screen.Settings) }) }
-                entry<Screen.Settings> {
-                    SettingsRootScreen(
-                        onBack = back,
-                        onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
-                        onOpenReset = { stack.add(Screen.SettingsReset) },
-                        onOpenAbout = { stack.add(Screen.SettingsAbout) },
-                    )
-                }
-                entry<Screen.SettingsAbout> {
-                    AboutScreen(
-                        onBack = back,
-                        onOpenWhatsNew = { stack.add(Screen.SettingsWhatsNew) },
-                        onOpenLicense = { stack.add(Screen.SettingsLicense) },
-                        onOpenLicenses = { stack.add(Screen.SettingsLicenses) },
-                    )
-                }
-                entry<Screen.SettingsLicenses> { LicensesScreen(onBack = back) }
-                entry<Screen.SettingsLanguage> { LanguageScreen(onBack = back) }
-                entry<Screen.SettingsReset> { ResetScreen(onBack = back) }
-                entry<Screen.SettingsWhatsNew> { WhatsNewScreen(onBack = back) }
-                entry<Screen.SettingsLicense> { AppLicenseScreen(onBack = back) }
-            },
-        )
+    val messageNumber: (String) -> Unit = { number ->
+        scope.launch {
+            val threadId = withContext(Dispatchers.IO) { runCatching { app.store.threadFor(setOf(number)) }.getOrNull() } ?: return@launch
+            openConversation(stack, threadId)
+        }
     }
+
+    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0),
+            snackbarHost = {
+                SnackbarHost(snackbars) { data ->
+                    Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp))
+                }
+            },
+        ) { padding ->
+            NavDisplay(
+                backStack = stack,
+                onBack = back,
+                // No bars here (the pages bring their own), so this is only the snackbar's room: none
+                modifier = Modifier.fillMaxSize().padding(padding),
+                entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>(), rememberViewModelStoreNavEntryDecorator()),
+                // Shared axis X between a page and the pages it opens
+                transitionSpec = {
+                    (slideInHorizontally(spatial) { shift } + fadeIn(effects)) togetherWith
+                        (slideOutHorizontally(spatial) { -shift } + fadeOut(fastEffects))
+                },
+                popTransitionSpec = {
+                    (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
+                        (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
+                },
+                predictivePopTransitionSpec = {
+                    (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
+                        (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
+                },
+                entryProvider = entryProvider {
+                    entry<Screen.Home> {
+                        ConversationListScreen(onOpenConversation = { openConversation(stack, it) }, onOpenSettings = { stack.add(Screen.Settings) })
+                    }
+                    entry<Screen.Conversation> { key ->
+                        val model = viewModel { ConversationViewModel(app, key.threadId) }
+                        ConversationScreen(model, onBack = back, onOpenDetails = { stack.add(Screen.Details(key.threadId)) }, onMessageNumber = messageNumber)
+                    }
+                    entry<Screen.Details> { key ->
+                        val model = viewModel { ConversationViewModel(app, key.threadId) }
+                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber)
+                    }
+                    entry<Screen.Settings> {
+                        SettingsRootScreen(
+                            onBack = back,
+                            onOpenAppearance = { stack.add(Screen.SettingsAppearance) },
+                            onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
+                            onOpenReset = { stack.add(Screen.SettingsReset) },
+                            onOpenAbout = { stack.add(Screen.SettingsAbout) },
+                        )
+                    }
+                    entry<Screen.SettingsAppearance> { AppearanceScreen(onBack = back) }
+                    entry<Screen.SettingsAbout> {
+                        AboutScreen(
+                            onBack = back,
+                            onOpenWhatsNew = { stack.add(Screen.SettingsWhatsNew) },
+                            onOpenLicense = { stack.add(Screen.SettingsLicense) },
+                            onOpenLicenses = { stack.add(Screen.SettingsLicenses) },
+                        )
+                    }
+                    entry<Screen.SettingsLicenses> { LicensesScreen(onBack = back) }
+                    entry<Screen.SettingsLanguage> { LanguageScreen(onBack = back) }
+                    entry<Screen.SettingsReset> { ResetScreen(onBack = back) }
+                    entry<Screen.SettingsWhatsNew> { WhatsNewScreen(onBack = back) }
+                    entry<Screen.SettingsLicense> { AppLicenseScreen(onBack = back) }
+                },
+            )
+        }
+    }
+}
+
+/** [threadId]'s conversation over the list: whatever was open goes, so Back from it returns to the list (SPEC §3.1). */
+private fun openConversation(stack: NavBackStack<NavKey>, threadId: Long) {
+    while (stack.size > 1) stack.removeAt(stack.lastIndex)
+    stack.add(Screen.Conversation(threadId))
 }

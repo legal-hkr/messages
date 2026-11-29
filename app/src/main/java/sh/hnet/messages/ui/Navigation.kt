@@ -3,11 +3,14 @@ package sh.hnet.messages.ui
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
-/** One back stack: the home with its tabs at the root, Settings and their pages over it. Placeholder set until the handoff settles the app's own pages. */
+/** One back stack: the conversation list at the root, conversations, their details and Settings over it. */
 @Serializable
 sealed interface Screen : NavKey {
     @Serializable data object Home : Screen
+    @Serializable data class Conversation(val threadId: Long) : Screen
+    @Serializable data class Details(val threadId: Long) : Screen
     @Serializable data object Settings : Screen
+    @Serializable data object SettingsAppearance : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen
     @Serializable data object SettingsLanguage : Screen
@@ -15,3 +18,8 @@ sealed interface Screen : NavKey {
     @Serializable data object SettingsWhatsNew : Screen
     @Serializable data object SettingsLicense : Screen
 }
+
+/**
+ * A conversation an intent asked for (a notification, `sms:` links, Dialer's and Contacts' Message), by its thread or its addresses (the thread is found or made off the main thread). [id] tells requests apart, also across a recreated activity or process (the time it came, in nanoseconds since boot).
+ */
+data class OpenRequest(val id: Long, val threadId: Long? = null, val addresses: List<String> = emptyList())

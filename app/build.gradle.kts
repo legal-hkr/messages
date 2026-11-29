@@ -78,7 +78,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.datastore.preferences)
-
+    implementation(libs.libphonenumber)
+    implementation(libs.geocoder)
 
     testImplementation(libs.junit)
 }

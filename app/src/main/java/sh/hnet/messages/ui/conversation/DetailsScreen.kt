@@ -1,0 +1,169 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
+package sh.hnet.messages.ui.conversation
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import sh.hnet.messages.R
+import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.model.Addresses
+import sh.hnet.messages.notify.MessageNotifications
+import sh.hnet.messages.ui.components.AddressAvatar
+import sh.hnet.messages.ui.components.ConversationAvatar
+import sh.hnet.messages.ui.components.LocalLastFirst
+import sh.hnet.messages.ui.components.LocalSnackbars
+import sh.hnet.messages.ui.components.SettingsGroup
+import sh.hnet.messages.ui.components.SettingsLinkRow
+import sh.hnet.messages.ui.components.SettingsNote
+import sh.hnet.messages.ui.components.SettingsPage
+import sh.hnet.messages.ui.components.TooltipIconButton
+import sh.hnet.messages.ui.components.conversationTitle
+import sh.hnet.messages.ui.components.formatAddress
+import sh.hnet.messages.ui.components.settingsRowColors
+
+/**
+ * A conversation's details (SPEC §5.3.7a, §5.6, boards 04 and 09), as stage 1a shows them: the avatar, the name and the number with its type, Call and Contact as icon-only pills (Dialer's and Contacts' quick actions), the notification settings; a group's members. Mute, the SIM, Media and files, Archive, Block and Delete join with their stages. Shares the conversation's state (its participants and their contacts).
+ */
+@Composable
+fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lastFirst = LocalLastFirst.current
+    val snackbars = LocalSnackbars.current
+    val scope = rememberCoroutineScope()
+    val noApp = stringResource(R.string.msg_no_app_for_link)
+    val tell: (Boolean) -> Unit = { opened -> if (!opened) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) } }
+    SettingsPage(title = stringResource(R.string.title_details), onBack = onBack) {
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ConversationAvatar(state.addresses, state.people, 96.dp)
+            Text(conversationTitle(context, state.addresses, state.people, lastFirst), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            val single = state.addresses.singleOrNull()
+            when {
+                state.group -> Text(stringResource(R.string.label_group_mms, state.addresses.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                single != null && state.people[single] != null -> {
+                    val person = state.people.getValue(single)
+                    val number = listOfNotNull(person.numberLabel, formatAddress(context, single)).joinToString(", ")
+                    Text(number, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        val single = state.addresses.singleOrNull()
+        if (single != null && Addresses.canReply(single)) {
+            val person = state.people[single]
+            val actions = buildList {
+                if (Addresses.canCall(single)) add(PillAction(R.drawable.ic_call, R.string.button_call) { tell(Intents.dial(context, single)) })
+                if (person != null) {
+                    add(PillAction(R.drawable.ic_person, R.string.label_open_contact) { tell(Intents.openContact(context, person.uri)) })
+                } else {
+                    add(PillAction(R.drawable.ic_person_add, R.string.label_add_contact) { tell(Intents.addContact(context, single)) })
+                }
+            }
+            Pills(actions)
+        }
+        SettingsGroup {
+            row { shapes ->
+                SettingsLinkRow(shapes, R.drawable.ic_notifications, stringResource(R.string.label_notifications)) {
+                    val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, MessageNotifications.CHANNEL_MESSAGES)
+                    tell(runCatching { context.startActivity(intent) }.isSuccess)
+                }
+            }
+        }
+        if (state.group) {
+            SettingsGroup(stringResource(R.string.title_people)) {
+                state.addresses.forEach { address ->
+                    row { shapes -> Member(shapes, address, state.people[address], lastFirst, onMessage = { onMessageNumber(address) }, onCall = { tell(Intents.dial(context, address)) }) }
+                }
+            }
+            SettingsNote(stringResource(R.string.msg_group_cant_leave))
+        }
+    }
+}
+
+private class PillAction(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val onClick: () -> Unit)
+
+/** Icon-only tonal pills of equal width, 56 dp high, 8 dp apart, the name in a tooltip (Dialer's and Contacts' quick actions; the owner, 29 Nov 2026). */
+@Composable
+private fun Pills(actions: List<PillAction>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        actions.forEach { action ->
+            val label = stringResource(action.label)
+            Box(Modifier.weight(1f)) {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                    tooltip = { PlainTooltip { Text(label) } },
+                    state = rememberTooltipState(),
+                ) {
+                    FilledTonalButton(
+                        onClick = action.onClick,
+                        shapes = ButtonDefaults.shapes(shape = CircleShape, pressedShape = RoundedCornerShape(16.dp)),
+                        modifier = Modifier.fillMaxWidth().height(56.dp).semantics { contentDescription = label },
+                    ) {
+                        Icon(painterResource(action.icon), contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A group's member (SPEC §5.6): avatar, name, number; Message and Call. */
+@Composable
+private fun Member(shapes: ListItemShapes, address: String, person: Person?, lastFirst: Boolean, onMessage: () -> Unit, onCall: () -> Unit) {
+    val context = LocalContext.current
+    SegmentedListItem(
+        shapes = shapes,
+        colors = settingsRowColors(),
+        leadingContent = { AddressAvatar(address, person, 40.dp) },
+        supportingContent = person?.let { { Text(formatAddress(context, address)) } },
+        trailingContent = {
+            Row {
+                TooltipIconButton(R.drawable.ic_sms, stringResource(R.string.menu_message), onMessage)
+                if (Addresses.canCall(address)) TooltipIconButton(R.drawable.ic_call, stringResource(R.string.button_call), onCall)
+            }
+        },
+    ) {
+        Text(person?.shownName(lastFirst) ?: formatAddress(context, address))
+    }
+}

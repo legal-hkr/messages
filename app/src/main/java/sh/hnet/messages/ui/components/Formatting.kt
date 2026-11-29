@@ -1,5 +1,6 @@
 package sh.hnet.messages.ui.components
 
+import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
@@ -8,6 +9,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.core.text.htmlEncode
 import java.text.NumberFormat
+import sh.hnet.messages.phone.Region
 
 /** A count in the locale's format ("8,214", "8 214"). */
 @Composable
@@ -20,3 +22,6 @@ fun formatCount(value: Int): String {
 @Composable
 fun boldNamesResource(@StringRes id: Int, vararg names: String): AnnotatedString =
     AnnotatedString.fromHtml(stringResource(id, *names.map { it.htmlEncode() }.toTypedArray()))
+
+/** An address as the app shows it (a number formatted for its country, a sender name as it came); usable outside composition (notifications). */
+fun formatAddress(context: Context, address: String): String = Region.display(context, address)

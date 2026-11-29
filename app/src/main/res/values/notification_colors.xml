@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The call notification's letter avatar with Settings › Appearance on "theme only": the system's dynamic container roles (as Contacts' widget colors), light here and dark in values-night. -->
+    <color name="notification_primary_container">@android:color/system_primary_container_light</color>
+    <color name="notification_on_primary_container">@android:color/system_on_primary_container_light</color>
+    <color name="notification_secondary_container">@android:color/system_secondary_container_light</color>
+    <color name="notification_on_secondary_container">@android:color/system_on_secondary_container_light</color>
+    <color name="notification_tertiary_container">@android:color/system_tertiary_container_light</color>
+    <color name="notification_on_tertiary_container">@android:color/system_on_tertiary_container_light</color>
+</resources>

@@ -128,8 +128,8 @@ fun AppLogo(titleInset: Dp, modifier: Modifier = Modifier) {
 
 private val LOGO_SIZE = 144.dp
 
-/** Where the mark starts in ic_launcher_foreground (the owner's icon: the handset's left edge), as a share of its width (x 103 on the 512 grid, moved by 128 on the 768-unit canvas). */
-private const val LOGO_MARK_START = (128f + 103f) / 768f
+/** Where the mark starts in ic_launcher_foreground (the owner's icon: the left bubble's edge), as a share of its width (x 87 on the 512 grid, moved by 128 on the 768-unit canvas). */
+private const val LOGO_MARK_START = (128f + 87f) / 768f
 
-/** The empty band below the mark, as a share of the height (the handset ends at y 409 on the 512 grid). */
-private const val LOGO_EMPTY_BELOW = (768f - 128f - 409f) / 768f
+/** The empty band below the mark, as a share of the height (the left bubble ends at y 424 on the 512 grid). */
+private const val LOGO_EMPTY_BELOW = (768f - 128f - 424f) / 768f

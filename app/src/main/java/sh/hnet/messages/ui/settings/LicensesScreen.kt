@@ -50,6 +50,7 @@ private val COMPONENTS = listOf(
     "Okio" to License.APACHE,
     "JSpecify" to License.APACHE,
     "JetBrains Java Annotations" to License.APACHE,
+    "libphonenumber (with its geocoder)" to License.APACHE,
     "Material Symbols" to License.APACHE,
 )
 
