@@ -20,5 +20,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Messages"
+// The messages app (sh.hnet.messages)
+include(":app")
 // Diagnostics app (sh.hnet.messages.diag): reads what the phone and the carrier really offer before the messages app is designed
 include(":diag")
