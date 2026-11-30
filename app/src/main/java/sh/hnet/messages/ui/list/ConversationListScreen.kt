@@ -3,6 +3,10 @@
 package sh.hnet.messages.ui.list
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -29,6 +34,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,6 +74,7 @@ import sh.hnet.messages.model.Who
 import sh.hnet.messages.ui.components.ConversationAvatar
 import sh.hnet.messages.ui.components.EmptyState
 import sh.hnet.messages.ui.components.LocalLastFirst
+import sh.hnet.messages.ui.components.LocalSnackbarLift
 import sh.hnet.messages.ui.components.TooltipIconButton
 import sh.hnet.messages.ui.components.conversationTitle
 import sh.hnet.messages.ui.components.formatCount
@@ -79,7 +86,7 @@ import sh.hnet.messages.ui.welcome.rememberAccess
  * The conversation list, the app's home (SPEC §5.2, boards 01–02): the access cards, then every conversation newest first. Stage 1a reads only; the search bar (3a), the New conversation button (1b-2), pins, swipes and selection come with their stages – until search, the top bar is the app's name with the app menu.
  */
 @Composable
-fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onOpenSettings: () -> Unit) {
+fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit) {
     val model: ConversationListViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
     val access = rememberAccess()
@@ -91,6 +98,7 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onOpenSettings: (
     LaunchedEffect(access.state.role) { model.refreshAccess() }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
         TopAppBar(
             title = { Text(stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
@@ -112,8 +120,22 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onOpenSettings: (
                     items(current.rows, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
                         ConversationRowItem(row, onClick = { onOpenConversation(row.conversation.threadId) })
                     }
-                    item(key = "bottom", contentType = "inset") { Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)) }
+                    // Room for the FAB under the last row
+                    item(key = "bottom", contentType = "inset") { Spacer(Modifier.padding(bottom = 88.dp).windowInsetsBottomHeight(WindowInsets.navigationBars)) }
                 }
+            }
+        }
+    }
+        // New conversation (SPEC §5.2, owner: icon only, as the other apps); none without the role (nothing could be sent)
+        val lift by animateDpAsState(LocalSnackbarLift.current, MaterialTheme.motionScheme.defaultSpatialSpec())
+        AnimatedVisibility(
+            visible = state is ListState.Ready,
+            enter = scaleIn(),
+            exit = scaleOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + lift.coerceAtLeast(0.dp)),
+        ) {
+            FloatingActionButton(onClick = onNewConversation, containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(painterResource(R.drawable.ic_chat), contentDescription = stringResource(R.string.content_description_new_conversation))
             }
         }
     }

@@ -66,22 +66,39 @@ class People(private val context: Context) {
     /** A change in the contacts, after the answers kept so far were dropped. */
     val changes: Flow<Unit> = changed
 
-    init {
-        // One observer for the process's whole life (People lives as long as the application): a contact added while no screen looks still drops the old answers, also for the notifications
-        resolver.registerContentObserver(
-            ContactsContract.Contacts.CONTENT_URI,
-            true,
-            object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    cache.clear()
-                    changed.tryEmit(Unit)
-                }
-            },
-        )
+    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            cache.clear()
+            changed.tryEmit(Unit)
+        }
     }
 
-    /** Forgets every answer (contacts access given or taken). */
-    fun forget() = cache.clear()
+    @Volatile
+    private var watching = false
+
+    init {
+        watch()
+    }
+
+    /**
+     * One observer for the process's whole life (People lives as long as the application): a contact added while no screen looks still drops the old answers, also for the notifications. Only with access: the system refuses to watch the contacts without it (`SecurityException`), so it starts when access is given.
+     */
+    @Synchronized
+    private fun watch() {
+        if (watching || !hasAccess()) return
+        watching = try {
+            resolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    /** Forgets every answer (contacts access given or taken); access just given starts watching the contacts. */
+    fun forget() {
+        cache.clear()
+        watch()
+    }
 
     /** The contact of [address]; null for none, no access, or an address that can't be one (a sender name). */
     fun of(address: String): Person? {

@@ -22,4 +22,15 @@ class PhoneNumbersTest {
         assertEquals(null, Avatars.initials("1", null, Locale.ROOT))
         assertEquals("#", Avatars.initial("+48", Locale.ROOT))
     }
+
+    @Test
+    fun typedNumbersAreCompleteWhenTheyCanBeWrittenTo() {
+        assertTrue(PhoneNumbers.isComplete("601 234 567", "PL"))
+        assertTrue(PhoneNumbers.isComplete("+48601234567", "DE"))
+        assertFalse(PhoneNumbers.isComplete("601 234 56", "PL"))
+        assertFalse(PhoneNumbers.isComplete("+9", "PL"))
+        // The emulator's own number: a range the library calls invalid, of a possible length
+        assertTrue(PhoneNumbers.isComplete("15555215554", "US"))
+        assertEquals("48", PhoneNumbers.countryCode("pl"))
+    }
 }

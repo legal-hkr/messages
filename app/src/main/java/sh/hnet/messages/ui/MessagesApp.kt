@@ -30,12 +30,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
@@ -46,6 +48,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,11 +60,14 @@ import sh.hnet.messages.about.WhatsNew
 import sh.hnet.messages.phone.Access
 import sh.hnet.messages.ui.components.LocalAvatarColors
 import sh.hnet.messages.ui.components.LocalLastFirst
+import sh.hnet.messages.ui.components.LocalSnackbarLift
 import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.conversation.ConversationScreen
 import sh.hnet.messages.ui.conversation.ConversationViewModel
 import sh.hnet.messages.ui.conversation.DetailsScreen
 import sh.hnet.messages.ui.list.ConversationListScreen
+import sh.hnet.messages.ui.newconversation.NewConversationScreen
+import sh.hnet.messages.ui.newconversation.NewConversationViewModel
 import sh.hnet.messages.ui.settings.AboutScreen
 import sh.hnet.messages.ui.settings.AppLicenseScreen
 import sh.hnet.messages.ui.settings.AppearanceScreen
@@ -84,6 +90,10 @@ fun MessagesApp(request: OpenRequest?) {
     val scope = rememberCoroutineScope()
     val display by app.preferences.display.collectAsStateWithLifecycle(DisplaySettings())
     val snackbars = remember { SnackbarHostState() }
+    // A showing snackbar's height, which a page's FAB rises by (the family's decision, as Calendar)
+    val density = LocalDensity.current
+    var snackbarHeight by remember { mutableStateOf(0.dp) }
+    val snackbarLift = if (snackbars.currentSnackbarData != null) snackbarHeight else 0.dp
 
     // The first run: the wizard instead of the app until it is done
     var wizard by rememberSaveable { mutableStateOf(!Access.wizardDone(app)) }
@@ -154,19 +164,21 @@ fun MessagesApp(request: OpenRequest?) {
             }
         }
     }
+    // One at a time: a second tap while the thread is looked up (a double tap on a result) is ignored
+    var opening by remember { mutableStateOf<Job?>(null) }
     val messageNumber: (String) -> Unit = { number ->
-        scope.launch {
+        if (opening?.isActive != true) opening = scope.launch {
             val threadId = withContext(Dispatchers.IO) { runCatching { app.store.threadFor(setOf(number)) }.getOrNull() } ?: return@launch
             openConversation(stack, threadId)
         }
     }
 
-    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars) {
+    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars, LocalSnackbarLift provides snackbarLift) {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             snackbarHost = {
                 SnackbarHost(snackbars) { data ->
-                    Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp))
+                    Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp).onSizeChanged { snackbarHeight = with(density) { it.height.toDp() } })
                 }
             },
         ) { padding ->
@@ -191,7 +203,12 @@ fun MessagesApp(request: OpenRequest?) {
                 },
                 entryProvider = entryProvider {
                     entry<Screen.Home> {
-                        ConversationListScreen(onOpenConversation = { openConversation(stack, it) }, onOpenSettings = { stack.add(Screen.Settings) })
+                        ConversationListScreen(onOpenConversation = { openConversation(stack, it) }, onNewConversation = { stack.add(Screen.NewConversation) }, onOpenSettings = { stack.add(Screen.Settings) })
+                    }
+                    entry<Screen.NewConversation> {
+                        val model = viewModel { NewConversationViewModel(app, createSavedStateHandle()) }
+                        // The conversation takes this page's place: Back from it returns to the list
+                        NewConversationScreen(model, onBack = back, onPick = messageNumber)
                     }
                     entry<Screen.Conversation> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }

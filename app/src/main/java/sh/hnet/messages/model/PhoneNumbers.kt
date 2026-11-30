@@ -2,6 +2,7 @@ package sh.hnet.messages.model
 
 import com.google.i18n.phonenumbers.NumberParseException
 import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.google.i18n.phonenumbers.ShortNumberInfo
 import com.google.i18n.phonenumbers.geocoding.PhoneNumberOfflineGeocoder
 import java.util.Locale
 
@@ -13,6 +14,7 @@ object PhoneNumbers {
 
     private val util: PhoneNumberUtil by lazy { PhoneNumberUtil.getInstance() }
     private val geocoder: PhoneNumberOfflineGeocoder by lazy { PhoneNumberOfflineGeocoder.getInstance() }
+    private val shortNumbers: ShortNumberInfo by lazy { ShortNumberInfo.getInstance() }
 
     /** The phone's own region setting (the first language's region: "PL"), set by the app at start and when the system's settings change. */
     @Volatile
@@ -57,6 +59,38 @@ object PhoneNumbers {
         if (!util.isValidNumber(parsed)) return null
         return geocoder.getDescriptionForNumber(parsed, locale, UNKNOWN_REGION).takeIf { it.isNotBlank() }
     }
+
+    /**
+     * Whether a typed [number] can be written to (SPEC §5.5: "Send to …", else "Enter the full number"): a valid number, a short code the country knows (8080), or one of a possible length at least as long as the country's mobile numbers – a number the library's ranges don't know yet isn't refused. Too short, or a country code that doesn't exist: not yet.
+     */
+    fun isComplete(number: String, region: String): Boolean {
+        val home = regionOf(number, region).uppercase(Locale.ROOT)
+        val parsed = try {
+            util.parse(number, home)
+        } catch (_: NumberParseException) {
+            return false
+        }
+        if (util.isValidNumber(parsed) || shortNumbers.isValidShortNumberForRegion(parsed, home)) return true
+        if (util.isPossibleNumberWithReason(parsed) != PhoneNumberUtil.ValidationResult.IS_POSSIBLE) return false
+        // Possible lengths are wide (Poland's 6 to 9 digits): as long as the country's mobile numbers, or it is still being typed
+        val country = util.getRegionCodeForCountryCode(parsed.countryCode)
+        val example = util.getExampleNumberForType(country, PhoneNumberUtil.PhoneNumberType.MOBILE) ?: util.getExampleNumber(country)
+        val needed = example?.let { util.getNationalSignificantNumber(it).length } ?: return true
+        return util.getNationalSignificantNumber(parsed).length >= needed
+    }
+
+    /** [number] as E.164 ("+48601234567") when it is valid where it is read ([regionOf]), so one number in two notations is one; null otherwise. */
+    fun e164(number: String, region: String): String? = try {
+        util.parse(number, regionOf(number, region).uppercase(Locale.ROOT)).takeIf { util.isValidNumber(it) }?.let { util.format(it, PhoneNumberUtil.PhoneNumberFormat.E164) }
+    } catch (_: NumberParseException) {
+        null
+    }
+
+    /** The country code of [region] ("48" for PL), for matching numbers typed without it; null for an unknown region. */
+    fun countryCode(region: String): String? = util.getCountryCodeForRegion(region.uppercase(Locale.ROOT)).takeIf { it > 0 }?.toString()
+
+    /** The national (trunk) prefix numbers of [region] are dialed with inside the country ("0" in the UK and Germany); null where there is none (Poland). */
+    fun trunkPrefix(region: String): String? = util.getNddPrefixForRegion(region.uppercase(Locale.ROOT), true)?.takeIf { it.isNotEmpty() }
 
     /** libphonenumber's "unknown region": every number is foreign to it, so the geocoder names the number's country. */
     private const val UNKNOWN_REGION = "ZZ"

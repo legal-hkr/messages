@@ -3,10 +3,11 @@ package sh.hnet.messages.ui
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
-/** One back stack: the conversation list at the root, conversations, their details and Settings over it. */
+/** One back stack: the conversation list at the root, a new conversation, conversations, their details and Settings over it. */
 @Serializable
 sealed interface Screen : NavKey {
     @Serializable data object Home : Screen
+    @Serializable data object NewConversation : Screen
     @Serializable data class Conversation(val threadId: Long) : Screen
     @Serializable data class Details(val threadId: Long) : Screen
     @Serializable data object Settings : Screen
