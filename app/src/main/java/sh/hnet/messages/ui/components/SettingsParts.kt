@@ -313,14 +313,16 @@ fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     supporting: String? = null,
+    enabled: Boolean = true,
 ) {
     SegmentedListItem(
         checked = checked,
         onCheckedChange = onCheckedChange,
+        enabled = enabled,
         shapes = shapes,
         colors = settingsRowColors(),
         leadingContent = { RowIcon(icon) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         supportingContent = supporting?.let { { Text(it) } },
     ) {
         Text(title)

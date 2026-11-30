@@ -3,6 +3,7 @@ package sh.hnet.messages
 import android.app.Application
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,12 +21,14 @@ import sh.hnet.messages.data.MessageMeta
 import sh.hnet.messages.data.MessageMetaDao
 import sh.hnet.messages.data.MessagesDatabase
 import sh.hnet.messages.data.SendingDao
+import sh.hnet.messages.mms.MmsDownloads
 import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.notify.ConversationShortcuts
 import sh.hnet.messages.notify.MessageNotifications
+import sh.hnet.messages.phone.Access
 import sh.hnet.messages.phone.Sims
 import sh.hnet.messages.provider.MessageStore
 import sh.hnet.messages.sms.FlashMessages
@@ -61,6 +64,9 @@ class MessagesApplication : Application() {
     val simList: Flow<List<Sim>> by lazy {
         Sims.changes(this).flowOn(Dispatchers.IO).shareIn(appScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     }
+
+    /** Receiving MMS: notifications, downloads, their answers. */
+    val mms: MmsDownloads by lazy { MmsDownloads(this) }
 
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
@@ -98,6 +104,12 @@ class MessagesApplication : Application() {
         appScope.launch(Dispatchers.IO) {
             runCatching { FlashMessages.all(this@MessagesApplication).forEach { (id, flash) -> MessageNotifications.showFlash(this@MessagesApplication, people, id, flash) } }
             ConversationShortcuts.prune(this@MessagesApplication, store)
+        }
+        // MMS notifications kept from before (stages 1a–1b, or refused at the time) and downloads cut short
+        appScope.launch(Dispatchers.IO) {
+            if (Access.isDefaultSmsApp(this@MessagesApplication)) {
+                runCatching { mms.start() }.onFailure { Log.w("Messages", "Couldn't take the waiting MMS: ${it.javaClass.simpleName}") }
+            }
         }
     }
 

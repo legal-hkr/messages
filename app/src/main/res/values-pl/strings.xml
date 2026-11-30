@@ -85,7 +85,6 @@
     <string name="title_expired">Wiadomość wygasła</string>
     <string name="label_mms_size">Wiadomość MMS (%1$s)</string>
     <string name="label_expires">Wygasa: %1$s</string>
-    <string name="msg_downloads_later">Pobieranie MMS-ów pojawi się w następnej wersji aplikacji.</string>
     <string name="title_details">Szczegóły</string>
     <string name="button_call">Zadzwoń</string>
     <string name="label_open_contact">Kontakt</string>
@@ -100,8 +99,6 @@
     <string name="msg_no_app_for_link">Brak aplikacji, która to otworzy</string>
     <string name="channel_messages">Wiadomości</string>
     <string name="channel_failed">Niewysłane wiadomości</string>
-    <string name="title_mms_waiting">Oczekujące MMS-y (%1$d)</string>
-    <string name="msg_mms_waiting">Ta wersja aplikacji nie pobiera jeszcze MMS-ów. Zostaną zachowane, a następna wersja pobierze je, o ile operator nadal będzie je przechowywać.</string>
     <string name="title_not_sent_to">Nie wysłano do: %1$s</string>
     <string name="title_display">Wygląd</string>
     <string name="desc_display">Format nazw, kolory awatarów</string>
@@ -128,7 +125,7 @@
     </plurals>
     <string name="label_send_without_polish">Wysyłaj bez polskich znaków</string>
     <string name="msg_not_sent_retry">Nie wysłano. Dotknij, aby spróbować ponownie.</string>
-    <string name="content_description_select_all">Zaznacz wszystkie</string>
+    <string name="content_description_select_all">Zaznacz wszystko</string>
     <string name="msg_waiting_retry">Oczekiwanie na zasięg. Dotknij, aby wysłać teraz.</string>
     <string name="msg_still_no_service">Nadal brak zasięgu</string>
     <string name="msg_tap_to_retry">Dotknij, aby spróbować ponownie.</string>
@@ -189,17 +186,17 @@
     <string name="title_sim_locked">Karta SIM zablokowana</string>
     <string name="msg_sim_locked">Odblokuj ją kodem PIN na ekranie blokady.</string>
     <string name="title_airplane_mode">Tryb samolotowy</string>
-    <string name="title_no_service">Brak sieci</string>
-    <string name="msg_wait_for_service">Wiadomości czekają na zasięg i wyjdą, gdy wróci.</string>
+    <string name="title_no_service">Brak zasięgu</string>
+    <string name="msg_wait_for_service">Wiadomości zostaną wysłane po powrocie zasięgu.</string>
     <string name="button_open_settings">Otwórz ustawienia</string>
     <string name="msg_sim_now">Ta rozmowa używa teraz karty %1$s.</string>
-    <string name="msg_sim_choose">Kartę wybierzesz przy wysyłaniu.</string>
+    <string name="msg_sim_choose">Wybór karty przy wysyłaniu.</string>
     <string name="label_choose_sim">Wybierz kartę</string>
     <string name="label_sim">Karta SIM</string>
     <string name="label_default_sim">Domyślna karta SIM</string>
     <string name="desc_default_sim">%1$s. Dla nowych rozmów.</string>
-    <string name="msg_default_sim">Z niej wysyłają nowe rozmowy. Rozmowa zachowuje kartę wybraną w niej.</string>
-    <string name="label_sim_system_default">Domyślna systemu</string>
+    <string name="msg_default_sim">Używana w nowych rozmowach. Rozmowa zachowuje wybraną w niej kartę.</string>
+    <string name="label_sim_system_default">Systemowa</string>
     <string name="title_send_with">Wyślij przez</string>
     <string name="label_sim_slot">SIM %1$d</string>
     <string name="label_sim_slot_number">SIM %1$d, %2$s</string>
@@ -209,4 +206,20 @@
     <string name="label_reply_with_sim">Ty (przez %1$s)</string>
     <string name="content_description_sim">Karta SIM: %1$s. Zmień</string>
     <string name="label_esim_off">eSIM, wyłączona</string>
+    <string name="button_download">Pobierz</string>
+    <string name="label_downloading">Pobieranie…</string>
+    <string name="msg_mms_no_data">Brak danych komórkowych. Pobierze się, gdy wrócą.</string>
+    <string name="msg_mms_retrying">Nie udało się połączyć z operatorem. Ponowna próba za chwilę.</string>
+    <string name="msg_mms_failed">Nie udało się pobrać wiadomości.</string>
+    <string name="msg_mms_expired">Operator usunął ją przed pobraniem.</string>
+    <string name="button_retry_download">Ponów</string>
+    <string name="label_file_type_size">%1$s (%2$s)</string>
+    <string name="msg_no_app_for_file">Brak aplikacji, która otworzy ten plik</string>
+    <string name="title_mms">MMS</string>
+    <string name="desc_mms">Pobieranie automatyczne, roaming</string>
+    <string name="label_mms_auto_download">Pobieranie automatyczne</string>
+    <string name="desc_mms_auto_download">Pobiera MMS-y od razu po nadejściu. Inaczej czekają na „Pobierz”.</string>
+    <string name="label_mms_in_roaming">W roamingu</string>
+    <string name="desc_mms_in_roaming">Dane za granicą mogą kosztować więcej.</string>
+    <string name="label_number_with_type">%1$s, %2$s</string>
 </resources>

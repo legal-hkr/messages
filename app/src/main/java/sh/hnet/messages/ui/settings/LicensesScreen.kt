@@ -51,6 +51,7 @@ private val COMPONENTS = listOf(
     "JSpecify" to License.APACHE,
     "JetBrains Java Annotations" to License.APACHE,
     "libphonenumber (with its geocoder)" to License.APACHE,
+    "AOSP Messaging's MMS PDU codec, ported to Kotlin (The Android Open Source Project, Esmertec AG)" to License.APACHE,
     "Material Symbols" to License.APACHE,
 )
 

@@ -12,6 +12,7 @@ sealed interface Screen : NavKey {
     @Serializable data class Details(val threadId: Long) : Screen
     @Serializable data object Settings : Screen
     @Serializable data object SettingsSending : Screen
+    @Serializable data object SettingsMms : Screen
     @Serializable data object SettingsAppearance : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen

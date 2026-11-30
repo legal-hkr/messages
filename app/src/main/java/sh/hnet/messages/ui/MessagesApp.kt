@@ -73,6 +73,7 @@ import sh.hnet.messages.ui.settings.AppLicenseScreen
 import sh.hnet.messages.ui.settings.AppearanceScreen
 import sh.hnet.messages.ui.settings.LanguageScreen
 import sh.hnet.messages.ui.settings.LicensesScreen
+import sh.hnet.messages.ui.settings.MmsScreen
 import sh.hnet.messages.ui.settings.ResetScreen
 import sh.hnet.messages.ui.settings.SendingScreen
 import sh.hnet.messages.ui.settings.SettingsRootScreen
@@ -222,6 +223,7 @@ fun MessagesApp(request: OpenRequest?) {
                         SettingsRootScreen(
                             onBack = back,
                             onOpenSending = { stack.add(Screen.SettingsSending) },
+                            onOpenMms = { stack.add(Screen.SettingsMms) },
                             onOpenAppearance = { stack.add(Screen.SettingsAppearance) },
                             onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
                             onOpenReset = { stack.add(Screen.SettingsReset) },
@@ -229,6 +231,7 @@ fun MessagesApp(request: OpenRequest?) {
                         )
                     }
                     entry<Screen.SettingsSending> { SendingScreen(onBack = back) }
+                    entry<Screen.SettingsMms> { MmsScreen(onBack = back) }
                     entry<Screen.SettingsAppearance> { AppearanceScreen(onBack = back) }
                     entry<Screen.SettingsAbout> {
                         AboutScreen(

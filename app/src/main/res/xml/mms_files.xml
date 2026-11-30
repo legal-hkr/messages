@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The MMS PDUs the system's MmsService downloads into or sends from (cache/mms/), and attachments handed to another app to open (cache/shared/): each through a URI granted for one request only -->
+<paths>
+    <cache-path name="mms" path="mms/" />
+    <cache-path name="shared" path="shared/" />
+</paths>

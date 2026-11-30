@@ -39,6 +39,8 @@ import sh.hnet.messages.data.ConversationSim
 import sh.hnet.messages.data.Conversations
 import sh.hnet.messages.data.Draft
 import sh.hnet.messages.data.MessageMeta
+import sh.hnet.messages.mms.MmsDownloads
+import sh.hnet.messages.mms.MmsState
 import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.ConversationItem
@@ -319,6 +321,18 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
                 if (visible.value) app.visibleThread.value = sent
             }
         }
+    }
+
+    /** Where each MMS not downloaded yet stands (downloading, waiting for data, failed, expired), by its row: the bubbles' states (SPEC §4.7). */
+    val mmsStates: StateFlow<Map<Long, MmsState>> = app.meta.observeMms()
+        .map { rows -> rows.mapNotNull { row -> row.key.removePrefix(MmsDownloads.KEY_PREFIX).toLongOrNull()?.let { id -> MmsState.entries.firstOrNull { it.name == row.failure }?.let { id to it } } }.toMap() }
+        .catch { emit(emptyMap()) }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Download, or Retry, on an MMS not downloaded yet (SPEC §4.7): the user's, so the carrier gets an m-acknowledge-ind. In the app's scope: leaving the screen doesn't stop it. */
+    fun downloadMms(id: Long) {
+        app.appScope.launch(Dispatchers.IO) { runCatching { app.mms.download(id, auto = false) } }
     }
 
     /** Messages the user sent again here, until their try ends. */

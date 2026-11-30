@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The debug build only: received SMS handed over from adb, for the emulator, whose console can't deliver raw PDUs (Flash SMS, "replace" messages). The release build has none of it. -->
+<!-- The debug build only: received SMS handed over from adb, for the emulator, whose console can't deliver raw PDUs (Flash SMS, "replace" messages), and the pretend MMSC (the emulator has no carrier's MMS server). The release build has none of it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
@@ -12,5 +12,11 @@
                 <action android:name="sh.hnet.messages.debug.SMS" />
             </intent-filter>
         </receiver>
+
+        <!-- The pretend MMSC back at each start once a test used it; not exported, serves nothing -->
+        <provider
+            android:name=".debug.PretendMmscStart"
+            android:authorities="${applicationId}.debug.pretendmmsc"
+            android:exported="false" />
     </application>
 </manifest>

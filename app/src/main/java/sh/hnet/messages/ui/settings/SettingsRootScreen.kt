@@ -20,7 +20,7 @@ import sh.hnet.messages.ui.components.SettingsPage
  * The Settings root (opened from the list's app menu, so with Back), grouped as the family's (handoff review, 29 Nov 2026): the app's own group, then App (the default messaging app as Dialer's Default phone app row, Language) and Data (Reset) with headers, then About on its own. Sending, MMS, Notifications, Blocking, Backup and the emergency alerts join with their stages.
  */
 @Composable
-fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenAppearance: () -> Unit, onOpenLanguage: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
+fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms: () -> Unit, onOpenAppearance: () -> Unit, onOpenLanguage: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val version = BuildConfig.VERSION_NAME.removePrefix("v")
     val language = appLanguages.firstOrNull { it.tag == currentLanguageTag(context) } ?: appLanguages.first()
@@ -34,6 +34,9 @@ fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenAppe
         SettingsGroup {
             row { shapes ->
                 SettingsNavigationRow(shapes, R.drawable.ic_send, stringResource(R.string.title_sending), stringResource(R.string.desc_sending), onClick = onOpenSending)
+            }
+            row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_photo, stringResource(R.string.title_mms), stringResource(R.string.desc_mms), onClick = onOpenMms)
             }
             row { shapes ->
                 SettingsNavigationRow(shapes, R.drawable.ic_palette, stringResource(R.string.title_display), stringResource(R.string.desc_display), onClick = onOpenAppearance)

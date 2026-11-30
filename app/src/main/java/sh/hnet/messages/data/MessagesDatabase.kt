@@ -86,6 +86,10 @@ interface MessageMetaDao {
 
     @Query("DELETE FROM message_meta WHERE `key` IN (:keys)")
     suspend fun deleteAll(keys: List<String>)
+
+    /** The states of received MMS not downloaded yet (`mms-download:<row>`, [sh.hnet.messages.mms.MmsDownloads.KEY_PREFIX]), for their bubbles. */
+    @Query("SELECT * FROM message_meta WHERE `key` LIKE 'mms-download:%'")
+    fun observeMms(): Flow<List<MessageMeta>>
 }
 
 /**

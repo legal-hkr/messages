@@ -10,12 +10,9 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import sh.hnet.messages.MessagesApplication
-import sh.hnet.messages.notify.MessageNotifications
 
 /**
- * Receives the carrier's MMS notifications as the default messaging app (LOGIKA D1). Until stage 2a
- * can read and download them, each is kept as it came (its PDU, in the app's private files) and one
- * notification says MMS are waiting; stage 2a downloads them while the carrier still holds them.
+ * Receives the carrier's WAP push PDUs as the default messaging app (LOGIKA §8): MMS notifications go to [MmsDownloads]. One that can't be taken now is kept as it came (its PDU, in the app's private files) and taken at the next start, so none is lost.
  */
 class WapPushReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,10 +23,11 @@ class WapPushReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.appScope.launch(Dispatchers.IO) {
             try {
-                val count = PendingMmsFiles.keep(app, pdu, subId)
-                MessageNotifications.showMmsWaiting(app, count)
+                app.mms.onWapPush(pdu, subId)
             } catch (e: Exception) {
-                Log.e(TAG, "Couldn't keep an MMS notification: ${e.javaClass.simpleName}")
+                Log.e(TAG, "Couldn't take an MMS notification: ${e.javaClass.simpleName}")
+                // Kept as it came, so it isn't lost: taken at the next start
+                runCatching { PendingMmsFiles.keep(app, pdu, subId) }
             } finally {
                 pending.finish()
             }
@@ -41,23 +39,33 @@ class WapPushReceiver : BroadcastReceiver() {
     }
 }
 
-/** The MMS notifications kept for stage 2a: one file each, named by arrival time and SIM, never backed up. */
+/** MMS notifications kept as they came (stages 1a–1b, LOGIKA D1; or one the app couldn't take): one file each, named by arrival time and SIM, never backed up; taken at start. */
 object PendingMmsFiles {
     private fun dir(context: Context) = File(context.filesDir, "pending-mms").apply { mkdirs() }
 
-    /** Keeps [pdu] unless the same one is already kept (the carrier repeats a notification); returns how many are waiting. */
+    /** Keeps [pdu] unless the same one is already kept (the carrier repeats a notification). */
     @Synchronized
-    fun keep(context: Context, pdu: ByteArray, subId: Int): Int {
+    fun keep(context: Context, pdu: ByteArray, subId: Int) {
         val dir = dir(context)
-        val kept = dir.listFiles().orEmpty()
-        if (kept.none { it.readBytes().contentEquals(pdu) }) {
-            val file = File(dir, "${System.currentTimeMillis()}_$subId.pdu")
-            val partial = File(dir, file.name + ".part")
-            partial.writeBytes(pdu)
-            partial.renameTo(file)
-        }
-        return dir.listFiles { f -> f.name.endsWith(".pdu") }?.size ?: 0
+        if (dir.listFiles().orEmpty().any { it.readBytes().contentEquals(pdu) }) return
+        val file = File(dir, "${System.currentTimeMillis()}_$subId.pdu")
+        val partial = File(dir, file.name + ".part")
+        partial.writeBytes(pdu)
+        partial.renameTo(file)
     }
 
-    fun count(context: Context): Int = dir(context).listFiles { f -> f.name.endsWith(".pdu") }?.size ?: 0
+    /** Hands each kept notification to [take] with its SIM and arrival, oldest first, and forgets it once taken (one that fails stays for the next start). */
+    suspend fun takeAll(context: Context, take: suspend (ByteArray, Int, Long) -> Unit) {
+        val files = synchronized(this) { dir(context).listFiles { f -> f.name.endsWith(".pdu") }.orEmpty().sortedBy { it.name } }
+        for (file in files) {
+            val arrived = file.name.substringBefore('_').toLongOrNull() ?: file.lastModified()
+            val subId = file.name.substringAfter('_').substringBefore('.').toIntOrNull() ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            try {
+                take(file.readBytes(), subId, arrived)
+                file.delete()
+            } catch (e: Exception) {
+                Log.w("WapPush", "A kept MMS notification stays for later: ${e.javaClass.simpleName}")
+            }
+        }
+    }
 }

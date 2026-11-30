@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -73,6 +74,7 @@ import kotlinx.coroutines.launch
 import sh.hnet.messages.R
 import sh.hnet.messages.model.AddressKind
 import sh.hnet.messages.model.Addresses
+import sh.hnet.messages.model.Attachment
 import sh.hnet.messages.model.Box as MessageBox
 import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.Message
@@ -102,6 +104,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
     val stillNoService by model.stillNoService.collectAsStateWithLifecycle()
+    val mmsStates by model.mmsStates.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
     val locale = LocalConfiguration.current.locales[0]
@@ -224,6 +227,23 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
+
+                val noAppForFile = stringResource(R.string.msg_no_app_for_file)
+                val mmsActions = remember(mmsStates, selecting, noAppForFile, context) {
+                    val opened: (Boolean) -> Unit = { ok -> if (!ok) scope.launch { snackbars.showSnackbar(noAppForFile, duration = SnackbarDuration.Short) } }
+                    // Copied off the main thread, the other app started on it from this activity
+                    val open: (Attachment) -> Unit = { attachment -> scope.launch { opened(Attachments.open(context, attachment)) } }
+                    MmsBubbleActions(
+                        states = mmsStates,
+                        selecting = selecting,
+                        download = model::downloadMms,
+                        open = open,
+                        // The vCard handed to Contacts, which offers to add it
+                        addContact = open,
+                        openContact = { uri -> opened(Intents.openContact(context, uri)) },
+                    )
+                }
+                CompositionLocalProvider(LocalMms provides mmsActions) {
                 Messages(
                     state,
                     bubbleWidth,
@@ -254,6 +274,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     },
                     onLongPress = { message -> if (!allSelected && message.key !in selectedKeys) selectedKeys = selectedKeys + message.key },
                 )
+                }
             }
         }
         when {

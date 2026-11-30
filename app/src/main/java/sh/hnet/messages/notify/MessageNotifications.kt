@@ -49,7 +49,7 @@ object MessageNotifications {
     /** The notification of a conversation is tagged so; its id is the thread's. */
     private const val TAG_CONVERSATION = "conversation"
 
-    /** The one notification of MMS waiting for stage 2a (LOGIKA D1). */
+    /** The one notification of MMS waiting for the app to download them (stages 1a–1b, LOGIKA D1): taken away at start. */
     private const val ID_MMS_WAITING = 1
 
     /** A reply to a call the provider refused. */
@@ -57,6 +57,11 @@ object MessageNotifications {
 
     /** A conversation's message that couldn't be sent. */
     private const val TAG_NOT_SENT = "not_sent"
+
+    /** The 1a–1b notification of MMS waiting for the app to download them: gone once they are taken. */
+    fun cancelMmsWaiting(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(ID_MMS_WAITING)
+    }
 
     /** A received SMS the provider wouldn't take. */
     private const val TAG_NOT_STORED = "not_stored"
@@ -191,19 +196,6 @@ object MessageNotifications {
         context.getSystemService(NotificationManager::class.java).cancel(TAG_FLASH, id.hashCode())
     }
 
-    /** MMS came while the app can't download them yet (LOGIKA D1): kept, downloaded by stage 2a while the carrier still holds them. */
-    fun showMmsWaiting(context: Context, count: Int) {
-        val notification = Notification.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.title_mms_waiting, count))
-            .setContentText(context.getString(R.string.msg_mms_waiting))
-            .setStyle(Notification.BigTextStyle().bigText(context.getString(R.string.msg_mms_waiting)))
-            .setCategory(Notification.CATEGORY_MESSAGE)
-            .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
-            .setAutoCancel(true)
-            .build()
-        context.getSystemService(NotificationManager::class.java).notify(ID_MMS_WAITING, notification)
-    }
 
     /** A received SMS the provider wouldn't take (storage full, a broken database): its sender and text, so it isn't lost silently (LOGIKA D1). */
     fun showNotStored(context: Context, address: String, text: String) {

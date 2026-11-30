@@ -103,6 +103,28 @@
             android:theme="@style/Theme.Messages.Flash"
             tools:ignore="DiscouragedApi,LockedOrientationActivity" />
 
+        <!-- The MMS PDUs exchanged with the system's MmsService: not exported, each URI granted for one request -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.mms"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/mms_files" />
+        </provider>
+
+        <!-- The MmsService's answers to the app's downloads (the app's own explicit intents) -->
+        <receiver
+            android:name=".mms.MmsResultReceiver"
+            android:exported="false" />
+
+        <!-- MMS downloads waiting for mobile data or another try -->
+        <service
+            android:name=".mms.MmsJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Reply and Mark as read from a conversation's notification (the app's own explicit intents) -->
         <receiver
             android:name=".notify.NotificationActions"

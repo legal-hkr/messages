@@ -36,6 +36,14 @@ data class DisplaySettings(val lastFirst: Boolean = false, val avatarColors: Boo
  */
 data class SendingSettings(val deliveryReports: Boolean = true, val withoutPolish: Boolean = false, val partCounter: Boolean = false, val defaultSim: RememberedSim? = null)
 
+/**
+ * Settings › MMS (SPEC §5.17.2).
+ *
+ * @param autoDownload MMS are downloaded as they come (on); off, each waits for its Download
+ * @param inRoaming Also while roaming (off: data abroad can cost more)
+ */
+data class MmsSettings(val autoDownload: Boolean = true, val inRoaming: Boolean = false)
+
 /** Choices the user made in the UI that outlive the process (app-private, not backed up by the system). */
 class Preferences(private val context: Context) {
     val display: Flow<DisplaySettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
@@ -46,6 +54,14 @@ class Preferences(private val context: Context) {
         val sim = it[DEFAULT_SIM_ID]?.let { id -> RememberedSim(id, it[DEFAULT_SIM_SLOT] ?: 0, it[DEFAULT_SIM_NAME].orEmpty()) }
         SendingSettings(deliveryReports = it[DELIVERY_REPORTS] ?: true, withoutPolish = it[WITHOUT_POLISH] ?: false, partCounter = it[PART_COUNTER] ?: false, defaultSim = sim)
     }.distinctUntilChanged()
+
+    val mms: Flow<MmsSettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
+        MmsSettings(autoDownload = it[MMS_AUTO] ?: true, inRoaming = it[MMS_ROAMING] ?: false)
+    }.distinctUntilChanged()
+
+    suspend fun setMmsAutoDownload(on: Boolean) = context.settings.edit { it[MMS_AUTO] = on }
+
+    suspend fun setMmsInRoaming(on: Boolean) = context.settings.edit { it[MMS_ROAMING] = on }
 
     suspend fun setDeliveryReports(on: Boolean) = context.settings.edit { it[DELIVERY_REPORTS] = on }
 
@@ -79,6 +95,8 @@ class Preferences(private val context: Context) {
         val DELIVERY_REPORTS = booleanPreferencesKey("delivery_reports")
         val WITHOUT_POLISH = booleanPreferencesKey("without_polish")
         val PART_COUNTER = booleanPreferencesKey("part_counter")
+        val MMS_AUTO = booleanPreferencesKey("mms_auto_download")
+        val MMS_ROAMING = booleanPreferencesKey("mms_in_roaming")
         val DEFAULT_SIM_ID = intPreferencesKey("default_sim_id")
         val DEFAULT_SIM_SLOT = intPreferencesKey("default_sim_slot")
         val DEFAULT_SIM_NAME = stringPreferencesKey("default_sim_name")

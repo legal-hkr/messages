@@ -3,10 +3,13 @@
 package sh.hnet.messages.ui.conversation
 
 import android.content.ClipData
+import android.net.Uri
 import android.text.format.Formatter
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,21 +17,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +47,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +76,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.messages.R
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.mms.MmsState
+import sh.hnet.messages.model.Attachment
 import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.Box as MessageBox
 import sh.hnet.messages.model.ConversationItem
@@ -81,6 +92,12 @@ import sh.hnet.messages.ui.components.dateTime
 import sh.hnet.messages.ui.components.timeOfDay
 import sh.hnet.messages.ui.list.icon
 import sh.hnet.messages.ui.list.label
+
+/** The width of a bubble with media, a contact card or a not downloaded MMS (board 04). */
+private val MMS_CARD_WIDTH = 240.dp
+
+/** The frame of the selected color around a selected bubble's media. */
+private val SELECTED_FRAME = 4.dp
 
 /** The outer corners of a bubble, and the ones between bubbles of a group on the sender's side (SPEC §4.1). */
 private val OUTER = 20.dp
@@ -158,37 +175,47 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
         message.own -> colors.primaryContainer to colors.onPrimaryContainer
         else -> colors.surfaceContainerHigh to colors.onSurface
     }
+    // While selecting, a tap anywhere on the bubble selects it
+    val mms = LocalMms.current.let { actions ->
+        if (actions.selecting) {
+            actions.copy(download = { onTap() }, open = { onTap() }, addContact = { onTap() }, openContact = { onTap() }, longPress = onLongPress)
+        } else {
+            actions.copy(longPress = onLongPress)
+        }
+    }
     val pending = message.pending
     if (pending != null) {
-        PendingBubble(message, shape, maxWidth, if (selected) colors.primary else colors.surfaceContainerHigh, Modifier.clip(shape).then(clicks))
+        PendingBubble(message, mms, shape, maxWidth, if (selected) colors.primary else colors.surfaceContainerHigh, Modifier.clip(shape).then(clicks))
         return
     }
     val pictures = message.attachments.filter { it.kind == AttachmentKind.PHOTO }
-    val others = message.attachments.filter { it.kind != AttachmentKind.PHOTO }
-    val hasWords = message.text.isNotBlank() || message.subject != null || others.isNotEmpty()
+    val videos = message.attachments.filter { it.kind == AttachmentKind.VIDEO }
+    val cards = message.attachments.filter { it.kind == AttachmentKind.CONTACT }
+    val files = message.attachments.filter { it.kind == AttachmentKind.FILE || it.kind == AttachmentKind.AUDIO }
+    val media = pictures.isNotEmpty() || videos.isNotEmpty()
+    val hasWords = message.text.isNotBlank() || message.subject != null || cards.isNotEmpty() || files.isNotEmpty()
+    val width = maxWidth.coerceAtMost(MMS_CARD_WIDTH)
     Surface(
         shape = shape,
         color = container,
         contentColor = content,
-        modifier = Modifier.widthIn(max = maxWidth).then(if (pictures.isNotEmpty()) Modifier.width(maxWidth) else Modifier).clip(shape).then(clicks),
+        modifier = Modifier.widthIn(max = maxWidth).then(if (media || cards.isNotEmpty()) Modifier.width(width) else Modifier).clip(shape).then(clicks),
     ) {
-        Column {
-            pictures.forEachIndexed { index, picture ->
-                if (index > 0) Spacer(Modifier.size(2.dp))
-                MmsImage(picture.id, maxWidth)
-            }
-            if (hasWords) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    others.forEach { attachment ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(painterResource(attachment.kind.icon()), contentDescription = null, modifier = Modifier.size(20.dp))
-                            Text(attachment.name ?: stringResource(attachment.kind.label()), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+        Box {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (pictures.isNotEmpty()) PictureGrid(pictures, width, mms)
+                videos.forEach { VideoTile(it, width, mms) }
+                if (hasWords) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = if (cards.isNotEmpty() || files.isNotEmpty()) 12.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        cards.forEach { ContactCard(it, mms) }
+                        files.forEach { FileRow(it, mms) }
+                        message.subject?.let { Text(it, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
+                        if (message.text.isNotBlank()) LinkedText(message, onMessageNumber)
                     }
-                    message.subject?.let { Text(it, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
-                    if (message.text.isNotBlank()) LinkedText(message, onMessageNumber)
                 }
             }
+            // Selected, a frame of the selected color over the media's edge: the color itself would be hidden under them
+            if (selected && media) Box(Modifier.matchParentSize().border(SELECTED_FRAME, colors.primary, shape))
         }
     }
 }
@@ -278,28 +305,86 @@ private fun LinkedText(message: Message, onMessageNumber: (String) -> Unit) {
 
 private class MenuAction(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val action: () -> Unit)
 
-/** An MMS not downloaded (SPEC §4.7): its size and expiry; downloading comes with stage 2a, which the note says. Expired: only that. */
+/**
+ * An MMS not downloaded (SPEC §4.7, board 04): "MMS message (size)" with Download while it waits for the user (automatic download off, or roaming) and the carrier's expiry; Downloading… with an indeterminate wavy line (the system reports no bytes); waiting for mobile data or for another try says so, with Retry; a failure says so in one sentence with Retry; expired says what happened, no action.
+ */
 @Composable
-private fun PendingBubble(message: Message, shape: Shape, maxWidth: Dp, container: Color, modifier: Modifier = Modifier) {
+private fun PendingBubble(message: Message, mms: MmsBubbleActions, shape: Shape, maxWidth: Dp, container: Color, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val pending = message.pending ?: return
-    val expired = pending.expiry?.let { it < System.currentTimeMillis() } == true
-    Surface(shape = shape, color = container, modifier = modifier.widthIn(max = maxWidth).clip(shape)) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(if (expired) R.string.title_expired else R.string.title_not_downloaded), style = MaterialTheme.typography.titleSmall)
-                pending.size?.let { Text(stringResource(R.string.label_mms_size, Formatter.formatShortFileSize(context, it)), style = MaterialTheme.typography.bodyMedium) }
-                if (!expired) {
-                    pending.expiry?.let { Text(stringResource(R.string.label_expires, dateTime(it)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Text(stringResource(R.string.msg_downloads_later), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    // Selected (on primary): the quiet lines, the buttons and the progress in onPrimary too (the icon keeps its tonal circle), for contrast
+    val selected = container == colors.primary
+    val quiet = if (selected) colors.onPrimary else colors.onSurfaceVariant
+    val expiredByDate = pending.expiry?.let { it < System.currentTimeMillis() } == true
+    val state = mms.states[message.id] ?: if (expiredByDate) MmsState.EXPIRED else null
+    val size = pending.size?.let { Formatter.formatShortFileSize(context, it) }
+    // The icon on the family's tonal circle (secondaryContainer, as the file row and the contact avatars); a failure on errorContainer
+    val failed = state == MmsState.FAILED
+    val icon = when (state) {
+        MmsState.EXPIRED -> R.drawable.ic_timer_off
+        MmsState.FAILED -> R.drawable.ic_error
+        MmsState.WAITING_FOR_DATA -> R.drawable.ic_signal_cellular_off
+        else -> R.drawable.ic_photo
+    }
+    val title = when (state) {
+        MmsState.EXPIRED -> stringResource(R.string.title_expired)
+        MmsState.FAILED, MmsState.WAITING_FOR_DATA, MmsState.RETRYING -> stringResource(R.string.title_not_downloaded)
+        else -> size?.let { stringResource(R.string.label_mms_size, it) } ?: stringResource(R.string.label_mms_message)
+    }
+    val line = when (state) {
+        MmsState.DOWNLOADING -> stringResource(R.string.label_downloading)
+        MmsState.WAITING_FOR_DATA -> stringResource(R.string.msg_mms_no_data)
+        MmsState.RETRYING -> stringResource(R.string.msg_mms_retrying)
+        MmsState.FAILED -> stringResource(R.string.msg_mms_failed)
+        MmsState.EXPIRED -> stringResource(R.string.msg_mms_expired)
+        null -> pending.expiry?.let { stringResource(R.string.label_expires, dateTime(it)) }
+    }
+    Surface(shape = shape, color = container, modifier = modifier.width(maxWidth.coerceAtMost(MMS_CARD_WIDTH)).clip(shape)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(40.dp).background(if (failed) colors.errorContainer else colors.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(icon), contentDescription = null, tint = if (failed) colors.onErrorContainer else colors.onSecondaryContainer, modifier = Modifier.size(24.dp))
                 }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    line?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
+                }
+            }
+            when (state) {
+                MmsState.DOWNLOADING -> if (selected) LinearWavyProgressIndicator(Modifier.fillMaxWidth(), color = colors.onPrimary, trackColor = colors.primaryContainer) else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                null -> Button(onClick = { mms.download(message.id) }, colors = if (selected) ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary) else ButtonDefaults.buttonColors(), modifier = Modifier.fillMaxWidth().height(40.dp)) {
+                    Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.button_download), modifier = Modifier.padding(start = 8.dp))
+                }
+                MmsState.WAITING_FOR_DATA, MmsState.RETRYING, MmsState.FAILED -> OutlinedButton(
+                    onClick = { mms.download(message.id) },
+                    colors = if (selected) ButtonDefaults.outlinedButtonColors(contentColor = colors.onPrimary) else ButtonDefaults.outlinedButtonColors(),
+                    border = if (selected) BorderStroke(1.dp, colors.onPrimary) else ButtonDefaults.outlinedButtonBorder(),
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.button_retry_download), modifier = Modifier.padding(start = 8.dp))
+                }
+                MmsState.EXPIRED -> Unit
             }
         }
     }
 }
+
+/** What MMS bubbles need from their screen: the states of those not downloaded, Download / Retry, and opening an attachment or a contact card. */
+data class MmsBubbleActions(
+    val states: Map<Long, MmsState> = emptyMap(),
+    val selecting: Boolean = false,
+    val download: (Long) -> Unit = {},
+    val open: (Attachment) -> Unit = {},
+    val addContact: (Attachment) -> Unit = {},
+    val openContact: (Uri) -> Unit = {},
+    /** The bubble's own long press, for the media that take its taps. */
+    val longPress: () -> Unit = {},
+)
+
+val LocalMms = staticCompositionLocalOf { MmsBubbleActions() }
 
 /** The time, and for one's own message its state (SPEC §5.3.4): quiet when all went well (`done`, `done_all`), words only when something needs attention. */
 @Composable
