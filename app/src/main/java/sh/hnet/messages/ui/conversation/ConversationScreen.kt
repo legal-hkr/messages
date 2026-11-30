@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -75,8 +77,10 @@ import sh.hnet.messages.R
 import sh.hnet.messages.model.AddressKind
 import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Attachment
+import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.Box as MessageBox
 import sh.hnet.messages.model.ConversationItem
+import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.Message
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.Sim
@@ -92,6 +96,11 @@ import sh.hnet.messages.ui.components.boldNamesResource
 import sh.hnet.messages.ui.components.conversationTitle
 import sh.hnet.messages.ui.components.dayLabel
 import sh.hnet.messages.ui.components.firstName
+import sh.hnet.messages.ui.components.formatAddress
+import sh.hnet.messages.ui.viewer.LocalMediaOrigins
+import sh.hnet.messages.ui.viewer.MediaOrigins
+import sh.hnet.messages.ui.viewer.ViewerActions
+import sh.hnet.messages.ui.viewer.ViewerHost
 
 /**
  * A conversation (SPEC §5.3, §5.4, boards 03–07): the top bar with the participants (opening Details) and Call for a single number, the messages newest at the bottom with their groups and days, older ones read as it scrolls up; the composer for one participant who can be answered (a sender name shows its note instead). A long press starts the selection: its bar and floating toolbar take the top bar's and the composer's places.
@@ -130,6 +139,26 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     BackHandler(enabled = selecting) { clearSelection() }
     var details by remember { mutableStateOf<Message?>(null) }
     var askDelete by remember { mutableStateOf<Set<String>?>(null) }
+    // The attachment viewer (SPEC §5.7) over the conversation, opened on a picture or video; the bubbles' places for its flight
+    val origins = remember { MediaOrigins() }
+    val focusManager = LocalFocusManager.current
+    var viewing by remember { mutableStateOf<MediaPage?>(null) }
+    // The viewer's Details and Show in conversation: their message, read in full when it is older than the pages shown
+    var detailsKey by remember { mutableStateOf<String?>(null) }
+    var jump by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    LaunchedEffect(detailsKey, messages) {
+        val key = detailsKey ?: return@LaunchedEffect
+        val message = messages[key]
+        if (message != null) {
+            details = message
+            detailsKey = null
+        } else if (state.more) {
+            model.loadAll()
+        } else {
+            // Gone meanwhile
+            detailsKey = null
+        }
+    }
 
     val single = state.addresses.singleOrNull()
     val title = conversationTitle(context, state.addresses, state.people, lastFirst)
@@ -153,6 +182,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
         onDelete(keys, if (keys.size == 1) deletedOne else deletedMany.format(keys.size))
     }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    CompositionLocalProvider(LocalMediaOrigins provides origins) {
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -238,6 +269,11 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         selecting = selecting,
                         download = model::downloadMms,
                         open = open,
+                        view = { message, attachment ->
+                            // The keyboard goes: it would stay over the viewer, and Back would only close it
+                            focusManager.clearFocus()
+                            viewing = MediaPage(attachment.id, message.id, message.key, message.date, message.own, message.sender, attachment.contentType, attachment.kind == AttachmentKind.VIDEO, attachment.name)
+                        },
                         // The vCard handed to Contacts, which offers to add it
                         addContact = open,
                         openContact = { uri -> opened(Intents.openContact(context, uri)) },
@@ -250,6 +286,12 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     selected.mapTo(HashSet()) { it.key },
                     stillNoService,
                     onMoreNeeded = model::loadMore,
+                    jumpTo = jump?.first,
+                    onJumpNeedsAll = model::loadAll,
+                    onJumped = {
+                        jump?.second?.invoke()
+                        jump = null
+                    },
                     onMessageNumber = onMessageNumber,
                     onTap = { message ->
                         when {
@@ -310,6 +352,34 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             state.canWrite -> Composer(model.field, composer, simState, onSend = { model.send() }, onChooseSim = model::chooseSim, onDismissSimAsk = model::dismissSimAsk)
         }
     }
+    viewing?.let { start ->
+        val media by model.media.collectAsStateWithLifecycle()
+        val you = stringResource(R.string.label_you)
+        val actions = remember(state.addresses, state.people, lastFirst, you) {
+            ViewerActions(
+                nameOf = { page ->
+                    val address = if (page.own) null else page.sender ?: state.addresses.singleOrNull()
+                    when {
+                        page.own -> you
+                        address == null -> title
+                        else -> state.people[address]?.shownName(lastFirst) ?: formatAddress(context, address)
+                    }
+                },
+                showInConversation = { page, ready -> jump = page.messageKey to ready },
+                details = { page -> detailsKey = page.messageKey },
+                delete = { page -> delete(setOf(page.messageKey)) },
+                messageScope = scope,
+            )
+        }
+        ViewerHost(start, media, actions, onClose = {
+            viewing = null
+            // A jump or details still waiting for their message (read in full) go with the viewer
+            jump = null
+            detailsKey = null
+        })
+    }
+    }
+    }
 
     details?.let { message ->
         MessageDetailsSheet(
@@ -356,6 +426,9 @@ private fun Messages(
     selected: Set<String>,
     stillNoService: Set<Long>,
     onMoreNeeded: () -> Unit,
+    jumpTo: String?,
+    onJumpNeedsAll: () -> Unit,
+    onJumped: () -> Unit,
     onMessageNumber: (String) -> Unit,
     onTap: (Message) -> Boolean,
     onLongPress: (Message) -> Unit,
@@ -384,6 +457,22 @@ private fun Messages(
             delay(4_000)
             revealed = null
         }
+    }
+    // The viewer's Show in conversation: the list goes to the message (all of it read first when it is older than the pages shown), shows its meta line, and once laid out there the viewer flies back into it
+    LaunchedEffect(jumpTo, rows) {
+        val key = jumpTo ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { it.key == key }
+        if (index < 0) {
+            // Gone meanwhile: the viewer just closes
+            if (state.more) onJumpNeedsAll() else onJumped()
+            return@LaunchedEffect
+        }
+        // The list's first item is the spacer above the composer: the message's row is one further, laid at the list's bottom edge
+        list.scrollToItem(index + 1)
+        revealed = key
+        // Two frames: the list lays the bubble out in the first, and its picture tells its place on screen once placed
+        repeat(2) { withFrameNanos { } }
+        onJumped()
     }
     LazyColumn(state = list, reverseLayout = true, modifier = Modifier.fillMaxSize()) {
         // 16 dp between the last meta line and the composer (SPEC-sim-and-composer §8): 12 here and the composer's own 4 (the badge's room)

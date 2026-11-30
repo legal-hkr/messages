@@ -221,4 +221,23 @@
     <string name="label_mms_in_roaming">Roaming</string>
     <string name="desc_mms_in_roaming">Data abroad can cost more.</string>
     <string name="label_number_with_type">%1$s, %2$s</string>
+    <string name="action_save_to_gallery">Save to gallery</string>
+    <string name="msg_saved_to_gallery">Saved to the gallery</string>
+    <string name="button_show">Show</string>
+    <string name="error_save_to_gallery">Couldn’t save it to the gallery.</string>
+    <string name="action_show_in_conversation">Show in conversation</string>
+    <string name="action_delete_message">Delete message</string>
+    <string name="menu_copy_picture">Copy picture</string>
+    <string name="menu_open_with">Open with</string>
+    <string name="error_cannot_display">Can’t display this file. It’s damaged or saved in a format the phone doesn’t support.</string>
+    <string name="error_read_attachment">Couldn’t read the attachment.</string>
+    <string name="content_description_play">Play</string>
+    <string name="content_description_pause">Pause</string>
+    <string name="content_description_replay">Play again</string>
+    <string name="content_description_sound_on">Turn sound on</string>
+    <string name="content_description_sound_off">Turn sound off</string>
+    <string name="content_description_frame_back">Previous frame</string>
+    <string name="content_description_frame_forward">Next frame</string>
+    <string name="content_description_speed">Speed: %1$s×</string>
+    <string name="label_speed">%1$s×</string>
 </resources>

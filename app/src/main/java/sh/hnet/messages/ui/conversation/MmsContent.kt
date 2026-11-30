@@ -1,14 +1,18 @@
 package sh.hnet.messages.ui.conversation
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Environment
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.LruCache
@@ -54,6 +58,10 @@ import androidx.core.net.toUri
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.Charset
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import sh.hnet.messages.MessagesApplication
@@ -61,43 +69,70 @@ import sh.hnet.messages.R
 import sh.hnet.messages.contacts.Person
 import sh.hnet.messages.mms.MmsFiles
 import sh.hnet.messages.model.Attachment
+import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.phone.Region
 import sh.hnet.messages.ui.components.AddressAvatar
 import sh.hnet.messages.ui.list.icon
 import sh.hnet.messages.ui.list.label
+import sh.hnet.messages.ui.viewer.mediaOrigin
 
 /** A tap opens [attachment]; a long press selects the bubble, as anywhere else on it. */
 private fun Modifier.opens(attachment: Attachment, actions: MmsBubbleActions): Modifier =
     combinedClickable(onClick = { actions.open(attachment) }, onLongClick = actions.longPress)
 
 /**
- * The pictures of one MMS (SPEC board 04): one fills its bubble's 240 dp, its height 120–320 dp, cropped centre beyond; several in a 2-column grid as Gallery's (square tiles, 2 dp gaps, 6 dp corners; an odd last one across the row), the fourth saying "+N" when there are more.
+ * The corners of an MMS bubble's media (owner, 1 Dec 2026: one rule for every picture and video, as the grid's): each tile its own 6 dp corners (Gallery's grid), and where it fills one of the bubble's corners, that corner's radius – the bubble's shape and the tile's then agree, and the viewer's flight starts and ends on the corners that are shown.
+ *
+ * @param bubble The bubble's corner radii: top start, top end, bottom end, bottom start
+ * @param top The media begin at the bubble's top edge
+ * @param bottom The media end at its bottom edge (nothing below them)
+ */
+class MediaCorners(private val bubble: List<Dp>, private val top: Boolean, private val bottom: Boolean) {
+    /** A tile's shape: [first] and [last] row of the media, [start] and [end] column. */
+    fun shape(first: Boolean, last: Boolean, start: Boolean, end: Boolean): RoundedCornerShape = RoundedCornerShape(
+        topStart = if (top && first && start) maxOf(bubble[0], TILE_CORNER) else TILE_CORNER,
+        topEnd = if (top && first && end) maxOf(bubble[1], TILE_CORNER) else TILE_CORNER,
+        bottomEnd = if (bottom && last && end) maxOf(bubble[2], TILE_CORNER) else TILE_CORNER,
+        bottomStart = if (bottom && last && start) maxOf(bubble[3], TILE_CORNER) else TILE_CORNER,
+    )
+
+    /** The same corners for media lower in the bubble: [top] no longer, and [bottom] only for the last. */
+    fun below(last: Boolean) = MediaCorners(bubble, top = false, bottom = bottom && last)
+
+    fun forLast(last: Boolean) = MediaCorners(bubble, top = top, bottom = bottom && last)
+}
+
+/**
+ * The pictures of one MMS (SPEC board 04): one fills its bubble's 240 dp, its height 120–320 dp, cropped centre beyond; several in a 2-column grid as Gallery's (square tiles, 2 dp gaps; an odd last one across the row), the fourth saying "+N" when there are more. Corners by [corners].
  */
 @Composable
-fun PictureGrid(pictures: List<Attachment>, width: Dp, actions: MmsBubbleActions) {
+fun PictureGrid(pictures: List<Attachment>, width: Dp, actions: MmsBubbleActions, corners: MediaCorners) {
     if (pictures.size == 1) {
         val picture = pictures.single()
-        MmsImage(picture.id, width, Modifier.opens(picture, actions), minHeight = 120.dp, maxHeight = 320.dp)
+        val shape = corners.shape(first = true, last = true, start = true, end = true)
+        MmsImage(picture.id, width, Modifier.mediaOrigin(picture.id.toString(), shape).clip(shape).opens(picture, actions), minHeight = 120.dp, maxHeight = 320.dp)
         return
     }
     val cell = (width - 2.dp) / 2
     val shown = pictures.take(4)
     val more = pictures.size - 4
+    val rows = shown.chunked(2)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        shown.chunked(2).forEachIndexed { row, pair ->
+        rows.forEachIndexed { row, pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 pair.forEachIndexed { column, picture ->
                     val index = row * 2 + column
+                    val shape = corners.shape(first = row == 0, last = row == rows.lastIndex, start = column == 0, end = column == pair.lastIndex)
                     when {
                         // The rest: a quiet cell of its own (no shade over a picture: theme roles only)
                         index == 3 && more > 0 -> Box(
-                            Modifier.size(cell).clip(TILE_SHAPE).background(MaterialTheme.colorScheme.secondaryContainer).opens(picture, actions),
+                            Modifier.size(cell).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer).opens(picture, actions),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("+${more + 1}", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
-                        pair.size == 1 -> MmsImage(picture.id, width, Modifier.clip(TILE_SHAPE).opens(picture, actions), minHeight = cell, maxHeight = cell)
-                        else -> MmsImage(picture.id, cell, Modifier.clip(TILE_SHAPE).opens(picture, actions), square = true)
+                        pair.size == 1 -> MmsImage(picture.id, width, Modifier.mediaOrigin(picture.id.toString(), shape).clip(shape).opens(picture, actions), minHeight = cell, maxHeight = cell)
+                        else -> MmsImage(picture.id, cell, Modifier.mediaOrigin(picture.id.toString(), shape).clip(shape).opens(picture, actions), square = true)
                     }
                 }
             }
@@ -105,17 +140,18 @@ fun PictureGrid(pictures: List<Attachment>, width: Dp, actions: MmsBubbleActions
     }
 }
 
-/** A grid tile's corners: Gallery's grid (its days steps). */
-private val TILE_SHAPE = RoundedCornerShape(6.dp)
+/** A tile's own corners: Gallery's grid (its days steps). */
+private val TILE_CORNER = 6.dp
 
 /** A video (board 04): its first frame, a centred play button and its length on `surfaceContainerLowest`; no position line. */
 @Composable
-fun VideoTile(video: Attachment, width: Dp, actions: MmsBubbleActions) {
+fun VideoTile(video: Attachment, width: Dp, actions: MmsBubbleActions, corners: MediaCorners) {
     val context = LocalContext.current
     val px = with(LocalDensity.current) { width.roundToPx() }
     val frame by produceState(VideoFrames.peek(video.id, px), video.id, px) { value = VideoFrames.load(context, video.id, px) }
     val loaded = frame
-    Box(Modifier.width(width).opens(video, actions), contentAlignment = Alignment.Center) {
+    val shape = corners.shape(first = true, last = true, start = true, end = true)
+    Box(Modifier.width(width).mediaOrigin(video.id.toString(), shape).clip(shape).opens(video, actions), contentAlignment = Alignment.Center) {
         val bitmap = loaded?.bitmap
         if (bitmap != null) {
             Image(bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio((bitmap.width.toFloat() / bitmap.height).coerceIn(0.75f, 1.8f)))
@@ -195,24 +231,110 @@ object Attachments {
     /** The part [id] as the provider serves its data (`content://mms/part/<id>`). */
     fun partUri(id: Long): Uri = ContentUris.withAppendedId("content://mms/part".toUri(), id)
 
-    /** Opens [attachment] in an app that can (`ACTION_VIEW`) from an activity's [context]: copied off the main thread, the app started on it. False when none can, or it couldn't be read. */
-    suspend fun open(context: Context, attachment: Attachment): Boolean {
-        val file = withContext(Dispatchers.IO) { copy(context, attachment) } ?: return false
-        val uri = FileProvider.getUriForFile(context, context.packageName + MmsFiles.AUTHORITY_SUFFIX, file)
+    /**
+     * Opens [attachment] in an app that can (`ACTION_VIEW`) from an activity's [context]: copied off the main thread, the app started on it. False when none can, or it couldn't be read. [choose]: always through the system's chooser (the viewer's Open with).
+     */
+    suspend fun open(context: Context, attachment: Attachment, choose: Boolean = false): Boolean {
+        val uri = shared(context, attachment) ?: return false
         val intent = Intent(Intent.ACTION_VIEW).setDataAndTypeAndNormalize(uri, attachment.contentType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return try {
-            context.startActivity(intent)
+            context.startActivity(if (choose) Intent.createChooser(intent, null) else intent)
             true
         } catch (_: ActivityNotFoundException) {
             false
         }
     }
 
+    /** The system's share sheet with [attachment] (the viewer's Share). False when it couldn't be read. */
+    suspend fun share(context: Context, attachment: Attachment): Boolean {
+        val uri = shared(context, attachment) ?: return false
+        val type = savedType(attachment.contentType)
+        val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, uri)
+        return try {
+            context.startActivity(Intent.createChooser(send, null))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
+    /** [attachment] as a clip for the clipboard (the viewer's Copy picture): its copy's address, which the system lets the app that pastes read. */
+    suspend fun clip(context: Context, attachment: Attachment): ClipData? {
+        val uri = shared(context, attachment) ?: return null
+        return ClipData.newUri(context.contentResolver, fileName(attachment), uri)
+    }
+
+    /** The part's copy in `cache/shared` as this app's FileProvider serves it; null when it couldn't be read. */
+    suspend fun shared(context: Context, attachment: Attachment): Uri? {
+        val file = withContext(Dispatchers.IO) { copy(context, attachment) } ?: return null
+        return FileProvider.getUriForFile(context, context.packageName + MmsFiles.AUTHORITY_SUFFIX, file)
+    }
+
+    /**
+     * Saves [attachment] in the phone's pictures or videos (the viewer's Save, SPEC §5.7): `Pictures/Messages` or `Movies/Messages` through MediaStore, which needs no permission for the app's own files; its date taken the message's. The new item's address, or null when it failed (half a copy is removed).
+     */
+    suspend fun saveToGallery(context: Context, attachment: Attachment, date: Long): Uri? = withContext(Dispatchers.IO) {
+        val video = attachment.kind == AttachmentKind.VIDEO
+        val collection = if (video) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, savedName(attachment, date))
+            put(MediaStore.MediaColumns.MIME_TYPE, savedType(attachment.contentType))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, (if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/" + SAVED_FOLDER)
+            put(MediaStore.MediaColumns.DATE_TAKEN, date)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val item = try {
+            resolver.insert(collection, values)
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext null
+        try {
+            resolver.openInputStream(partUri(attachment.id))?.use { input -> resolver.openOutputStream(item)?.use { input.copyTo(it) } ?: throw IllegalStateException("no output") } ?: throw IllegalStateException("no data")
+            resolver.update(item, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            item
+        } catch (_: Exception) {
+            runCatching { resolver.delete(item, null, null) }
+            null
+        }
+    }
+
+    /** A saved picture's name: the sender's, else "MMS_20261201_103512" with the type's extension (MediaStore numbers a name already taken). */
+    private fun savedName(attachment: Attachment, date: Long): String {
+        if (!attachment.name.isNullOrBlank()) return fileName(attachment)
+        val stamp = STAMP.format(Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()))
+        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(savedType(attachment.contentType))?.let { ".$it" }.orEmpty()
+        return "MMS_$stamp$extension"
+    }
+
+    private val STAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.ROOT)
+
+    /** The type a saved copy is given: lower case, without parameters, and the old JPEG names as MediaStore and the type map know them. */
+    internal fun savedType(contentType: String): String = when (val type = Intent.normalizeMimeType(contentType) ?: contentType) {
+        "image/jpg", "image/pjpeg" -> "image/jpeg"
+        else -> type
+    }
+
+    /** The folder saved pictures and videos go to, in Pictures and Movies (the app's English name, as AOSP Messaging's "Messaging"). */
+    private const val SAVED_FOLDER = "Messages"
+
     /** The part copied to `cache/shared/<part>/<name>`: a folder per part, so two parts of one name don't overwrite each other; cleared after a day ([MmsFiles.tidy]). */
     private fun copy(context: Context, attachment: Attachment): File? = try {
         val dir = File(context.cacheDir, "shared/${attachment.id}").apply { mkdirs() }
         val file = File(dir, fileName(attachment))
-        context.contentResolver.openInputStream(partUri(attachment.id))?.use { input -> file.outputStream().use { input.copyTo(it) } } ?: throw IllegalStateException("no data")
+        // A copy already whole is used again: another app may be reading it (pasted, shared), and rewriting it in place would cut it short
+        val partSize = size(context, attachment.id)
+        if (!(file.exists() && partSize != null && file.length() == partSize)) {
+            // Written aside and renamed over: a reader never sees half a file, two writers never mix
+            val part = File.createTempFile("copy", ".part", dir)
+            try {
+                context.contentResolver.openInputStream(partUri(attachment.id))?.use { input -> part.outputStream().use { input.copyTo(it) } } ?: throw IllegalStateException("no data")
+                if (!part.renameTo(file)) throw IllegalStateException("not renamed")
+            } finally {
+                part.delete()
+            }
+        }
         file
     } catch (_: Exception) {
         null
@@ -371,7 +493,7 @@ class VCard(val name: String?, val phones: List<PhoneNumber>) {
 }
 
 /** A video's first frame (scaled to the bubble's width) and length, read once per part; at most 16 MB of frames kept. */
-private object VideoFrames {
+internal object VideoFrames {
     class Frame(val bitmap: Bitmap?, val durationMs: Long)
 
     private val cache = object : LruCache<String, Frame>(16 * 1024 * 1024) {

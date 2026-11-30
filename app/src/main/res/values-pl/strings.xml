@@ -222,4 +222,23 @@
     <string name="label_mms_in_roaming">W roamingu</string>
     <string name="desc_mms_in_roaming">Dane za granicą mogą kosztować więcej.</string>
     <string name="label_number_with_type">%1$s, %2$s</string>
+    <string name="action_save_to_gallery">Zapisz w galerii</string>
+    <string name="msg_saved_to_gallery">Zapisano w galerii</string>
+    <string name="button_show">Pokaż</string>
+    <string name="error_save_to_gallery">Nie udało się zapisać w galerii.</string>
+    <string name="action_show_in_conversation">Pokaż w rozmowie</string>
+    <string name="action_delete_message">Usuń wiadomość</string>
+    <string name="menu_copy_picture">Kopiuj zdjęcie</string>
+    <string name="menu_open_with">Otwórz za pomocą</string>
+    <string name="error_cannot_display">Nie można wyświetlić tego pliku. Jest uszkodzony albo zapisany w formacie, którego telefon nie obsługuje.</string>
+    <string name="error_read_attachment">Nie udało się odczytać załącznika.</string>
+    <string name="content_description_play">Odtwórz</string>
+    <string name="content_description_pause">Wstrzymaj</string>
+    <string name="content_description_replay">Odtwórz ponownie</string>
+    <string name="content_description_sound_on">Włącz dźwięk</string>
+    <string name="content_description_sound_off">Wyłącz dźwięk</string>
+    <string name="content_description_frame_back">Poprzednia klatka</string>
+    <string name="content_description_frame_forward">Następna klatka</string>
+    <string name="content_description_speed">Prędkość: %1$s×</string>
+    <string name="label_speed">%1$s×</string>
 </resources>

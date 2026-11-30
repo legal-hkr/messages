@@ -13,6 +13,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Sending SMS: the composer, replies to calls, messages waiting for service -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Media3 merges this in for streaming; the viewer plays only MMS parts on the phone (as Gallery) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Media3 merges this in for playback with the screen off; the viewer plays only on screen and keeps it on (as Gallery) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
 
     <!-- Uses the phone's radio, as Dialer declares it: a device without one still installs the app, which then shows its role card -->
     <uses-feature

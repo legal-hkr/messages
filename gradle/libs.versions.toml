@@ -16,6 +16,8 @@ sqlite = "2.7.1"
 # As Contacts; the geocoder is released with it (3.x with 9.0.x)
 libphonenumber = "9.0.44"
 geocoder = "3.44"
+# As Gallery
+media3 = "1.11.1"
 junit = "4.13.2"
 
 [libraries]
@@ -44,6 +46,9 @@ sqlite-framework = { group = "androidx.sqlite", name = "sqlite-framework", versi
 
 libphonenumber = { group = "com.googlecode.libphonenumber", name = "libphonenumber", version.ref = "libphonenumber" }
 geocoder = { group = "com.googlecode.libphonenumber", name = "geocoder", version.ref = "geocoder" }
+
+media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
+media3-ui-compose = { group = "androidx.media3", name = "media3-ui-compose", version.ref = "media3" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

@@ -180,7 +180,8 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
         if (actions.selecting) {
             actions.copy(download = { onTap() }, open = { onTap() }, addContact = { onTap() }, openContact = { onTap() }, longPress = onLongPress)
         } else {
-            actions.copy(longPress = onLongPress)
+            // Pictures and videos open in the viewer, knowing their message; the rest in other apps
+            actions.copy(open = { attachment -> if (attachment.kind == AttachmentKind.PHOTO || attachment.kind == AttachmentKind.VIDEO) actions.view(message, attachment) else actions.open(attachment) }, longPress = onLongPress)
         }
     }
     val pending = message.pending
@@ -203,8 +204,13 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
     ) {
         Box {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (pictures.isNotEmpty()) PictureGrid(pictures, width, mms)
-                videos.forEach { VideoTile(it, width, mms) }
+                // Each picture and video with its own corners, the bubble's where it fills one of them
+                val corners = MediaCorners(bubbleCorners(message.own, position, selected), top = true, bottom = !hasWords)
+                if (pictures.isNotEmpty()) PictureGrid(pictures, width, mms, corners.forLast(videos.isEmpty()))
+                videos.forEachIndexed { index, video ->
+                    val atTop = pictures.isEmpty() && index == 0
+                    VideoTile(video, width, mms, if (atTop) corners.forLast(index == videos.lastIndex) else corners.below(index == videos.lastIndex))
+                }
                 if (hasWords) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = if (cards.isNotEmpty() || files.isNotEmpty()) 12.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         cards.forEach { ContactCard(it, mms) }
@@ -222,13 +228,16 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
 
 /** The bubble's corners: 20 dp outside, 6 dp on the sender's side where it touches the group's other bubbles (SPEC §4.1). */
 private fun bubbleShape(own: Boolean, position: GroupPosition): Shape {
+    val (topStart, topEnd, bottomEnd, bottomStart) = bubbleCorners(own, position, selected = false)
+    return RoundedCornerShape(topStart = topStart, topEnd = topEnd, bottomEnd = bottomEnd, bottomStart = bottomStart)
+}
+
+/** The bubble's corner radii – top start, top end, bottom end, bottom start –; a selected bubble is round all over. */
+private fun bubbleCorners(own: Boolean, position: GroupPosition, selected: Boolean): List<Dp> {
+    if (selected) return List(4) { OUTER }
     val above = if (position == GroupPosition.MIDDLE || position == GroupPosition.LAST) INNER else OUTER
     val below = if (position == GroupPosition.FIRST || position == GroupPosition.MIDDLE) INNER else OUTER
-    return if (own) {
-        RoundedCornerShape(topStart = OUTER, topEnd = above, bottomEnd = below, bottomStart = OUTER)
-    } else {
-        RoundedCornerShape(topStart = above, topEnd = OUTER, bottomEnd = OUTER, bottomStart = below)
-    }
+    return if (own) listOf(OUTER, above, below, OUTER) else listOf(above, OUTER, OUTER, below)
 }
 
 /**
@@ -378,6 +387,8 @@ data class MmsBubbleActions(
     val selecting: Boolean = false,
     val download: (Long) -> Unit = {},
     val open: (Attachment) -> Unit = {},
+    /** A picture or video of a message opened in the viewer. */
+    val view: (Message, Attachment) -> Unit = { _, _ -> },
     val addContact: (Attachment) -> Unit = {},
     val openContact: (Uri) -> Unit = {},
     /** The bubble's own long press, for the media that take its taps. */

@@ -9,6 +9,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.time.ZoneId
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -46,6 +48,7 @@ import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.ConversationLayout
 import sh.hnet.messages.model.Counter
+import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.RememberedSim
 import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.model.Sim
@@ -168,6 +171,30 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConversationState())
+
+    /**
+     * The conversation's pictures and videos for the viewer (SPEC §5.7), oldest first, read again after every change of the messages; deleted ones (Undo still waiting) left out. Read only while the viewer is open; null until first read, and the last read kept when a read fails (an empty list would close the viewer).
+     */
+    /** Group MMS senders by message, kept across the media's reads (only ever touched by one read at a time: `mapLatest` on one flow). */
+    private val mediaSenders = Collections.synchronizedMap(HashMap<Long, String?>())
+
+    val media: StateFlow<List<MediaPage>?> = app.store.changes.debounce(200).onStart { emit(Unit) }
+        .combine(thread) { _, thread -> thread }
+        .combine(app.deletes.hidden) { thread, hidden -> thread to hidden }
+        .mapLatest { (thread, hidden) ->
+            try {
+                app.store.media(thread, app.store.participants(thread).ifEmpty { known }.size > 1, mediaSenders).filter { it.messageKey !in hidden }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't read the conversation's media", e)
+                null
+            }
+        }
+        .filterNotNull()
+        .flowOn(Dispatchers.IO)
+        // Forgotten once the viewer has gone: a later opening must not start from an old list (review: wrong first page, or closed at once)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
 
     val composer: StateFlow<ComposerState> = snapshotFlow { field.text.toString() }
         .combine(app.preferences.sending) { text, settings ->

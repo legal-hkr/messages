@@ -18,6 +18,7 @@ import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.Conversation
 import sh.hnet.messages.model.Delivery
+import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.Message
 import sh.hnet.messages.model.PendingMms
 import sh.hnet.messages.model.Transport
@@ -121,6 +122,34 @@ class MessageStore(private val context: Context) {
     }
 
     data class Page(val messages: List<Message>, val more: Boolean)
+
+    /**
+     * Every picture and video of [threadId]'s MMS, oldest first and in each message's part order (the viewer's pages, SPEC §5.7): the whole conversation, not only the pages the screen has read. Drafts and MMS not downloaded have none.
+     */
+    fun media(threadId: Long, group: Boolean, senders: MutableMap<Long, String?> = HashMap()): List<MediaPage> {
+        class Row(val id: Long, val date: Long, val own: Boolean)
+        val rows = HashMap<Long, Row>()
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id", "date", "msg_box"), "thread_id = ? AND m_type != $M_NOTIFICATION_IND AND msg_box != ${Telephony.Mms.MESSAGE_BOX_DRAFTS}", arrayOf(threadId.toString()), null)?.use { c ->
+            while (c.moveToNext()) rows[c.getLong(0)] = Row(c.getLong(0), c.getLong(1) * 1000, c.getInt(2) != Telephony.Mms.MESSAGE_BOX_INBOX)
+        }
+        if (rows.isEmpty()) return emptyList()
+        val pages = ArrayList<Pair<MediaPage, Int>>()
+        rows.keys.chunked(MAX_IN).forEach { ids ->
+            resolver.query(MMS_PARTS, arrayOf("_id", "mid", "ct", "seq", "name", "fn", "cl"), "mid IN (${ids.joinToString(",")})", null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val type = c.getString(2).orEmpty()
+                    val kind = AttachmentKind.of(type)
+                    if (kind != AttachmentKind.PHOTO && kind != AttachmentKind.VIDEO) continue
+                    val row = rows[c.getLong(1)] ?: continue
+                    pages += MediaPage(c.getLong(0), row.id, "mms:${row.id}", row.date, row.own, null, type, kind == AttachmentKind.VIDEO, c.getString(4) ?: c.getString(5) ?: c.getString(6)) to c.getInt(3)
+                }
+            }
+        }
+        // Senders only in a group, and only for messages that have media; a message's sender never changes, so [senders] keeps them across reads (one query per message otherwise, at every change)
+        if (group) pages.map { it.first }.filter { !it.own }.map { it.messageId }.distinct().forEach { id -> if (id !in senders) senders[id] = mmsSender(id) }
+        return pages.sortedWith(compareBy<Pair<MediaPage, Int>>({ it.first.date }, { it.first.messageId }, { it.second }, { it.first.partId }))
+            .map { (page, _) -> if (page.own) page else page.copy(sender = senders[page.messageId]) }
+    }
 
     /**
      * [messages] with their MMS's text, attachments and (in groups) senders filled in: parts in one

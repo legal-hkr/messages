@@ -61,6 +61,7 @@ import sh.hnet.messages.phone.Access
 import sh.hnet.messages.ui.components.LocalAvatarColors
 import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbarLift
+import sh.hnet.messages.ui.components.LocalSnackbarRaise
 import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.conversation.ConversationScreen
 import sh.hnet.messages.ui.conversation.ConversationViewModel
@@ -95,6 +96,7 @@ fun MessagesApp(request: OpenRequest?) {
     val density = LocalDensity.current
     var snackbarHeight by remember { mutableStateOf(0.dp) }
     val snackbarLift = if (snackbars.currentSnackbarData != null) snackbarHeight else 0.dp
+    val snackbarRaise = remember { mutableStateOf(0.dp) }
 
     // The first run: the wizard instead of the app until it is done
     var wizard by rememberSaveable { mutableStateOf(!Access.wizardDone(app)) }
@@ -174,11 +176,11 @@ fun MessagesApp(request: OpenRequest?) {
         }
     }
 
-    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars, LocalSnackbarLift provides snackbarLift) {
+    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars, LocalSnackbarLift provides snackbarLift, LocalSnackbarRaise provides snackbarRaise) {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             snackbarHost = {
-                SnackbarHost(snackbars) { data ->
+                SnackbarHost(snackbars, Modifier.padding(bottom = snackbarRaise.value)) { data ->
                     Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp).onSizeChanged { snackbarHeight = with(density) { it.height.toDp() } })
                 }
             },

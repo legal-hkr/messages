@@ -89,6 +89,8 @@ dependencies {
     implementation(libs.sqlite.framework)
     ksp(libs.room.compiler)
     implementation(libs.geocoder)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui.compose)
 
     testImplementation(libs.junit)
 }
