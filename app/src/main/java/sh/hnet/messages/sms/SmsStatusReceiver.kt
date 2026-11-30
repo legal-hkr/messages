@@ -52,12 +52,15 @@ class SmsStatusReceiver : BroadcastReceiver() {
                 if (done.sent >= done.parts && app.store.moveFromOutbox(id, Telephony.TextBasedSmsColumns.MESSAGE_TYPE_SENT)) {
                     QueueJob.succeeded(app)
                     app.sendResults.tryEmit(id to outcome)
+                    // Service is evidently there: the messages still waiting go now, not at the job's next try
+                    app.appScope.launch(Dispatchers.IO) { runCatching { QueueJob.sendWaiting(app) } }
                 }
             }
             is SendOutcome.Queued -> {
                 if (app.store.moveFromOutbox(id, Telephony.TextBasedSmsColumns.MESSAGE_TYPE_QUEUED)) {
                     app.meta.put(MessageMeta("sms:$id", outcome.reason.name, null))
                     QueueJob.schedule(app)
+                    app.serviceWatch.start()
                     app.sendResults.tryEmit(id to outcome)
                 }
             }

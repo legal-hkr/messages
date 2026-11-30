@@ -22,6 +22,7 @@ import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.provider.MessageStore
 import sh.hnet.messages.sms.QueueJob
+import sh.hnet.messages.sms.ServiceWatch
 import sh.hnet.messages.sms.SmsSender
 
 class MessagesApplication : Application() {
@@ -41,6 +42,9 @@ class MessagesApplication : Application() {
     val meta: MessageMetaDao get() = database.meta()
 
     val sending: SendingDao get() = database.sending()
+
+    /** Sends the waiting messages when service comes back, while the process lives. */
+    val serviceWatch: ServiceWatch by lazy { ServiceWatch(this) }
 
     val sender: SmsSender by lazy { SmsSender(this) }
 
@@ -63,7 +67,10 @@ class MessagesApplication : Application() {
         appScope.launch(Dispatchers.IO) {
             try {
                 store.failStaleOutbox(STALE_OUTBOX_MS).forEach { meta.put(MessageMeta("sms:$it", SendFailure.OTHER.name, null)) }
-                if (store.queued().isNotEmpty()) QueueJob.schedule(this@MessagesApplication)
+                if (store.queued().isNotEmpty()) {
+                    QueueJob.schedule(this@MessagesApplication)
+                    serviceWatch.start()
+                }
             } catch (_: Exception) {
                 // Without the role nothing can be sent anyway
             }
