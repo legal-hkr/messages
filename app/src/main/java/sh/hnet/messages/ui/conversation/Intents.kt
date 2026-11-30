@@ -14,6 +14,8 @@ object Intents {
         LinkKind.EMAIL -> start(context, Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", link.value, null)))
         LinkKind.ADDRESS -> start(context, Intent(Intent.ACTION_VIEW, "geo:0,0?q=${Uri.encode(link.value)}".toUri()))
         LinkKind.PHONE -> dial(context, link.value)
+        // Taken by the caller off the main thread (Links.openDate): classifying blocks
+        LinkKind.DATE -> false
     }
 
     /** Dialer with the number filled in, not calling it (SPEC §5.3.1). */

@@ -4,12 +4,25 @@ import android.app.Application
 import android.content.res.Configuration
 import android.content.res.Resources
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import sh.hnet.messages.contacts.People
+import sh.hnet.messages.data.DeleteQueue
+import sh.hnet.messages.data.DraftDao
+import sh.hnet.messages.data.MessageMeta
+import sh.hnet.messages.data.MessageMetaDao
+import sh.hnet.messages.data.MessagesDatabase
+import sh.hnet.messages.data.SendingDao
+import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.PhoneNumbers
+import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.provider.MessageStore
+import sh.hnet.messages.sms.QueueJob
+import sh.hnet.messages.sms.SmsSender
 
 class MessagesApplication : Application() {
     /** Work that outlives a screen; lives as long as the process. */
@@ -21,19 +34,51 @@ class MessagesApplication : Application() {
 
     val people: People by lazy { People(this) }
 
+    val database: MessagesDatabase by lazy { MessagesDatabase.get(this) }
+
+    val drafts: DraftDao get() = database.drafts()
+
+    val meta: MessageMetaDao get() = database.meta()
+
+    val sending: SendingDao get() = database.sending()
+
+    val sender: SmsSender by lazy { SmsSender(this) }
+
+    val deletes: DeleteQueue by lazy { DeleteQueue(appScope, store, database) }
+
+    /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
+    val pendingBodies = MutableStateFlow<Map<Long, String>>(emptyMap())
+
     /** The conversation on screen right now (resumed), whose new messages need no notification (SPEC §5.12); null when none is. */
     val visibleThread = MutableStateFlow<Long?>(null)
+
+    /** How each try of a message ended (its id and the outcome), for a screen that waits on a retry it asked for. */
+    val sendResults = MutableSharedFlow<Pair<Long, SendOutcome>>(extraBufferCapacity = 16)
 
     override fun onCreate() {
         PhoneNumbers.homeRegion = systemRegion()
         super.onCreate()
         MessageNotifications.createChannels(this)
+        // Messages left waiting for service by an earlier run (the job doesn't outlive a reboot): tried again soon; messages whose radio answer never came (a restart, a crash) become failed, to be sent again
+        appScope.launch(Dispatchers.IO) {
+            try {
+                store.failStaleOutbox(STALE_OUTBOX_MS).forEach { meta.put(MessageMeta("sms:$it", SendFailure.OTHER.name, null)) }
+                if (store.queued().isNotEmpty()) QueueJob.schedule(this@MessagesApplication)
+            } catch (_: Exception) {
+                // Without the role nothing can be sent anyway
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // The phone's region setting may have changed
         PhoneNumbers.homeRegion = systemRegion()
+    }
+
+    private companion object {
+        /** A message this long in the outbox lost its radio answer: sending takes seconds, a slow network a minute or two. */
+        const val STALE_OUTBOX_MS = 10 * 60_000L
     }
 
     /** The region of the phone's first language (not the app's own language, which may have none). */

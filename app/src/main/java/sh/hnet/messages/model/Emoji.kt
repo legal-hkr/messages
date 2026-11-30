@@ -29,6 +29,7 @@ object Emoji {
         return count > 0
     }
 
+
     /** A user-perceived character that is an emoji: its first code point is a pictograph, a flag letter or a symbol shown as emoji (with VS16). */
     private fun isEmoji(cluster: String): Boolean {
         val first = cluster.codePointAt(0)

@@ -40,8 +40,11 @@ object MessageNotifications {
     /** The one notification of MMS waiting for stage 2a (LOGIKA D1). */
     private const val ID_MMS_WAITING = 1
 
-    /** A reply to a call that couldn't go yet (stage 1a has no sending). */
+    /** A reply to a call the provider refused. */
     private const val TAG_REPLY_NOT_SENT = "reply_not_sent"
+
+    /** A conversation's message that couldn't be sent. */
+    private const val TAG_NOT_SENT = "not_sent"
 
     /** A received SMS the provider wouldn't take. */
     private const val TAG_NOT_STORED = "not_stored"
@@ -148,17 +151,36 @@ object MessageNotifications {
         context.getSystemService(NotificationManager::class.java).notify(TAG_NOT_STORED, (address + text).hashCode(), notification)
     }
 
-    /** A reply to a declined call that couldn't be sent (stage 1a): who it was for and its text, so nothing is lost silently. */
-    fun showReplyNotSent(context: Context, address: String, text: String) {
-        val name = formatAddress(context, address)
+    /**
+     * A message that couldn't be sent while its conversation wasn't on screen (SPEC §5.12, the "Not sent" channel): "Not sent to: (name)", "Tap to retry." – opening the conversation, where its bubble retries.
+     */
+    fun showNotSent(context: Context, people: People, threadId: Long, address: String) {
+        val name = people.of(address)?.name ?: formatAddress(context, address)
         val notification = Notification.Builder(context, CHANNEL_FAILED)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.title_not_sent_to, name))
+            .setContentText(context.getString(R.string.msg_tap_to_retry))
+            .setCategory(Notification.CATEGORY_ERROR)
+            .setContentIntent(openConversation(context, threadId))
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(TAG_NOT_SENT, threadId.toInt(), notification)
+    }
+
+    /** A reply to a declined call the provider wouldn't even keep: who it was for and its text, so it isn't lost silently. */
+    fun showReplyNotSent(context: Context, address: String, text: String) {
+        val notification = Notification.Builder(context, CHANNEL_FAILED)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.title_not_sent_to, formatAddress(context, address)))
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_ERROR)
             .build()
         context.getSystemService(NotificationManager::class.java).notify(TAG_REPLY_NOT_SENT, address.hashCode(), notification)
+    }
+
+    fun cancelNotSent(context: Context, threadId: Long) {
+        context.getSystemService(NotificationManager::class.java).cancel(TAG_NOT_SENT, threadId.toInt())
     }
 
     /**

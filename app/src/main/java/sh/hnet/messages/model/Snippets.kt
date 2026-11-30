@@ -13,6 +13,9 @@ sealed interface Snippet {
     /** A received MMS not downloaded yet. */
     data object NotDownloaded : Snippet
 
+    /** The conversation's unsent text: "Draft:" before it (SPEC §5.2.1). */
+    data class Draft(val text: String) : Snippet
+
     /**
      * @param who Who wrote: [Who.You], a group member ([Who.Member], by address), or nobody named in a one-to-one conversation
      * @param attachment The first attachment's kind when the message has one: its icon, and its name when there is no [text]
@@ -27,10 +30,12 @@ sealed interface Who {
 }
 
 object Snippets {
-    fun of(message: Message, group: Boolean): Snippet {
+    /** [draft] wins over everything but a failed message (SPEC §5.2.1). */
+    fun of(message: Message, group: Boolean, draft: String? = null): Snippet {
+        if (message.box == Box.FAILED) return Snippet.Failed
+        draft?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { return Snippet.Draft(it) }
         when (message.box) {
             Box.OUTBOX -> return Snippet.Sending
-            Box.FAILED -> return Snippet.Failed
             Box.QUEUED -> return Snippet.Queued
             else -> Unit
         }

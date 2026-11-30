@@ -62,15 +62,16 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
         if (!Access.isDefaultSmsApp(app)) return@flatMapLatest flowOf(ListState.NoRole)
         merge(app.store.changes, app.people.changes).debounce(300).onStart { emit(Unit) }
             .combine(app.preferences.display) { _, _ -> }
-            .mapLatest { read() }
+            .combine(app.drafts.observeAll()) { _, drafts -> drafts.associate { it.threadId to it.text } }
+            .mapLatest { drafts -> read(drafts) }
     }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListState.Loading)
 
-    private fun read(): ListState = try {
+    private fun read(drafts: Map<Long, String>): ListState = try {
         val rows = app.store.conversations().map { conversation ->
             val people = conversation.addresses.mapNotNull { address -> app.people.of(address)?.let { address to it } }.toMap()
-            val snippet = Snippets.of(conversation.latest, conversation.group)
+            val snippet = Snippets.of(conversation.latest, conversation.group, drafts[conversation.threadId])
             val member = (snippet as? Snippet.Content)?.who?.let { it as? Who.Member }?.address?.let { address ->
                 (people[address] ?: app.people.of(address))?.let { it.given ?: it.name.substringBefore(' ') }
             }

@@ -7,7 +7,7 @@ import android.text.format.Formatter
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
@@ -73,6 +74,7 @@ import sh.hnet.messages.model.Delivery
 import sh.hnet.messages.model.Emoji
 import sh.hnet.messages.model.GroupPosition
 import sh.hnet.messages.model.Message
+import sh.hnet.messages.model.Transport
 import sh.hnet.messages.ui.components.AddressAvatar
 import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.components.dateTime
@@ -92,6 +94,8 @@ private val LANE = 40.dp
  *
  * @param senderName The name a group shows over the sender's first bubble
  * @param maxWidth The widest a bubble grows (75 % of the screen, at most 480 dp)
+ * @param selected The bubble is in the selection (SPEC §5.3.6): `primary`, all its corners round
+ * @param onLongPress Starts the selection with it, or adds it
  * @param onMessageNumber Opens the conversation with a number found in the text
  */
 @Composable
@@ -102,15 +106,19 @@ fun BubbleRow(
     senderName: String?,
     maxWidth: Dp,
     revealed: Boolean,
+    selected: Boolean,
+    stillNoService: Boolean,
     onTap: () -> Unit,
+    onLongPress: () -> Unit,
     onMessageNumber: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val message = item.message
     val own = message.own
     val lane = group && !own
     Column(
         horizontalAlignment = if (own) Alignment.End else Alignment.Start,
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = if (item.position.startsGroup) 12.dp else 2.dp),
+        modifier = modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = if (item.position.startsGroup) 12.dp else 2.dp),
     ) {
         if (item.showSender && senderName != null) {
             Text(
@@ -128,29 +136,31 @@ fun BubbleRow(
                     if (item.position.endsGroup) AddressAvatar(message.sender.orEmpty(), sender, 32.dp)
                 }
             }
-            Bubble(message, item.position, maxWidth, onTap, onMessageNumber)
+            Bubble(message, item.position, maxWidth, selected, onTap, onLongPress, onMessageNumber)
         }
-        if (item.position.endsGroup || revealed) MetaLine(message, Modifier.padding(start = if (lane) LANE else 0.dp, top = 2.dp))
+        if (item.position.endsGroup || revealed || stillNoService) MetaLine(message, stillNoService, Modifier.padding(start = if (lane) LANE else 0.dp, top = 2.dp))
     }
 }
 
 @Composable
-private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, onTap: () -> Unit, onMessageNumber: (String) -> Unit) {
+private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, selected: Boolean, onTap: () -> Unit, onLongPress: () -> Unit, onMessageNumber: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    if (message.attachments.isEmpty() && message.pending == null && message.subject == null && Emoji.onlyEmoji(message.text)) {
+    val clicks = Modifier.combinedClickable(onClick = onTap, onLongClick = onLongPress)
+    if (!selected && message.attachments.isEmpty() && message.pending == null && message.subject == null && Emoji.onlyEmoji(message.text)) {
         // One to three emoji: large, without a bubble
-        Text(message.text.trim(), fontSize = 40.sp, lineHeight = 48.sp, modifier = Modifier.clickable(onClick = onTap))
+        Text(message.text.trim(), fontSize = 40.sp, lineHeight = 48.sp, modifier = clicks)
         return
     }
-    val shape = bubbleShape(message.own, position)
+    val shape = if (selected) RoundedCornerShape(OUTER) else bubbleShape(message.own, position)
     val (container, content) = when {
+        selected -> colors.primary to colors.onPrimary
         message.box == MessageBox.FAILED -> colors.errorContainer to colors.onErrorContainer
         message.own -> colors.primaryContainer to colors.onPrimaryContainer
         else -> colors.surfaceContainerHigh to colors.onSurface
     }
     val pending = message.pending
     if (pending != null) {
-        PendingBubble(message, shape, maxWidth, onTap)
+        PendingBubble(message, shape, maxWidth, if (selected) colors.primary else colors.surfaceContainerHigh, Modifier.clip(shape).then(clicks))
         return
     }
     val pictures = message.attachments.filter { it.kind == AttachmentKind.PHOTO }
@@ -160,7 +170,7 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, onTa
         shape = shape,
         color = container,
         contentColor = content,
-        modifier = Modifier.widthIn(max = maxWidth).then(if (pictures.isNotEmpty()) Modifier.width(maxWidth) else Modifier).clip(shape).clickable(onClick = onTap),
+        modifier = Modifier.widthIn(max = maxWidth).then(if (pictures.isNotEmpty()) Modifier.width(maxWidth) else Modifier).clip(shape).then(clicks),
     ) {
         Column {
             pictures.forEachIndexed { index, picture ->
@@ -219,7 +229,14 @@ private fun LinkedText(message: Message, onMessageNumber: (String) -> Unit) {
                     if (link.start < 0 || link.end > message.text.length || link.start >= link.end) return@forEach
                     addLink(
                         LinkAnnotation.Clickable(link.kind.name, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) {
-                            if (link.kind == LinkKind.PHONE) phone = link.value else if (!Intents.openLink(context, link)) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) }
+                            when (link.kind) {
+                                LinkKind.PHONE -> phone = link.value
+                                LinkKind.DATE -> scope.launch {
+                                    val opened = withContext(Dispatchers.Default) { Links.openDate(context, message.text, link) }
+                                    if (!opened) snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short)
+                                }
+                                else -> if (!Intents.openLink(context, link)) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) }
+                            }
                         },
                         link.start,
                         link.end,
@@ -263,11 +280,11 @@ private class MenuAction(@param:DrawableRes val icon: Int, @param:StringRes val 
 
 /** An MMS not downloaded (SPEC §4.7): its size and expiry; downloading comes with stage 2a, which the note says. Expired: only that. */
 @Composable
-private fun PendingBubble(message: Message, shape: Shape, maxWidth: Dp, onTap: () -> Unit) {
+private fun PendingBubble(message: Message, shape: Shape, maxWidth: Dp, container: Color, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val pending = message.pending ?: return
     val expired = pending.expiry?.let { it < System.currentTimeMillis() } == true
-    Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = maxWidth).clip(shape).clickable(onClick = onTap)) {
+    Surface(shape = shape, color = container, modifier = modifier.widthIn(max = maxWidth).clip(shape)) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
@@ -286,7 +303,7 @@ private fun PendingBubble(message: Message, shape: Shape, maxWidth: Dp, onTap: (
 
 /** The time, and for one's own message its state (SPEC §5.3.4): quiet when all went well (`done`, `done_all`), words only when something needs attention. */
 @Composable
-private fun MetaLine(message: Message, modifier: Modifier = Modifier) {
+private fun MetaLine(message: Message, stillNoService: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -297,11 +314,21 @@ private fun MetaLine(message: Message, modifier: Modifier = Modifier) {
                 val delivered = message.delivery == Delivery.DELIVERED
                 StateIcon(if (delivered) R.drawable.ic_done_all else R.drawable.ic_done, stringResource(if (delivered) R.string.label_delivered else R.string.label_sent), colors.onSurfaceVariant)
             }
-            MessageBox.OUTBOX -> Text(stringResource(R.string.label_sending), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            MessageBox.QUEUED -> Text(stringResource(R.string.label_waiting_service), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            MessageBox.OUTBOX -> {
+                CircularProgressIndicator(Modifier.size(12.dp), color = colors.onSurfaceVariant, strokeWidth = 1.5.dp)
+                Text(stringResource(R.string.label_sending), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+            // A tap sends it at once (the bubble's tap, as for a failed SMS)
+            // A retry asked for that found no service again: said in the error color for a moment
+            MessageBox.QUEUED -> if (stillNoService) {
+                Text(stringResource(R.string.msg_still_no_service), style = MaterialTheme.typography.labelSmall, color = colors.error)
+            } else {
+                Text(stringResource(if (message.transport == Transport.SMS) R.string.msg_waiting_retry else R.string.label_waiting_service), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
             MessageBox.FAILED -> {
                 StateIcon(R.drawable.ic_error, null, colors.error)
-                Text(stringResource(R.string.label_not_sent), style = MaterialTheme.typography.labelSmall, color = colors.error)
+                // An SMS is tried again by a tap on its bubble (SPEC §5.3.4); an MMS with stage 2b
+                Text(stringResource(if (message.transport == Transport.SMS) R.string.msg_not_sent_retry else R.string.label_not_sent), style = MaterialTheme.typography.labelSmall, color = colors.error)
             }
             else -> Unit
         }

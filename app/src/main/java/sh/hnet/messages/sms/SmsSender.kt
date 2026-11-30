@@ -1,0 +1,141 @@
+package sh.hnet.messages.sms
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Telephony
+import android.telephony.CarrierConfigManager
+import android.telephony.SmsManager
+import android.telephony.SmsMessage
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import android.util.Log
+import androidx.core.net.toUri
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import sh.hnet.messages.MessagesApplication
+import sh.hnet.messages.data.MessageMeta
+import sh.hnet.messages.data.Sending
+import sh.hnet.messages.model.SendFailure
+import sh.hnet.messages.model.SendOutcome
+import sh.hnet.messages.model.SmsCounting
+import sh.hnet.messages.model.SmsLength
+import sh.hnet.messages.notify.MessageNotifications
+
+/**
+ * Sending SMS (LOGIKA §6): the message goes to the provider's outbox first (its bubble shows "Sending…" at once), then to the radio through `SmsManager` for its SIM, one sent intent per part; [SmsStatusReceiver] moves it to sent, failed or waiting for service as the results come, and records the delivery reports. Blocking: off the main thread.
+ */
+class SmsSender(private val app: MessagesApplication) {
+
+    /**
+     * Sends [text] to [address]: without its Polish letters when Settings › Sending says so (never to an emergency number); with the SIM the conversation's last received message came on, else the system's default for SMS. The thread is asked of the provider right before the message is written (a conversation whose messages were all deleted lost its thread meanwhile). Returns the thread it went into, or null when the provider refused to keep it.
+     */
+    suspend fun send(address: String, text: String): Long? {
+        val settings = app.preferences.sending.first()
+        val body = SmsCounting.outgoing(text, settings.withoutPolish, isEmergency(address))
+        val threadId: Long
+        val id: Long
+        val subId: Int
+        val reports: Boolean
+        try {
+            threadId = app.store.threadFor(setOf(address))
+            subId = app.store.lastReceivedSubId(threadId)?.takeIf { isActive(it) } ?: SubscriptionManager.getDefaultSmsSubscriptionId()
+            reports = settings.deliveryReports && carrierReports(subId)
+            id = app.store.insertOutgoing(threadId, address, body, subId, reports)?.lastPathSegment?.toLongOrNull() ?: return null
+        } catch (e: Exception) {
+            Log.e(TAG, "Couldn't write a message to the outbox: ${e.javaClass.simpleName}")
+            return null
+        }
+        withContext(NonCancellable) { dispatch(id, threadId, address, body, subId, reports, attempt = 1) }
+        return threadId
+    }
+
+    /**
+     * Sends a failed or waiting message again, as it is (SPEC §5.3.4: Retry). Taken from failed or waiting in one step, so a second tap or the waiting messages' job meanwhile sends it once; a new try's number, so the earlier try's late answers are ignored.
+     */
+    suspend fun retry(id: Long) {
+        val row = app.store.smsRow(id) ?: return
+        val reports = app.preferences.sending.first().deliveryReports && carrierReports(row.subId)
+        if (!app.store.claimForResend(id, reports)) return
+        val attempt = (app.sending.get(id)?.attempt ?: 0) + 1
+        withContext(NonCancellable) {
+            dispatch(id, row.threadId, row.address, row.body, row.subId, reports, attempt)
+            app.meta.delete("sms:$id")
+        }
+    }
+
+    /**
+     * Hands the message to the radio, its parts with their sent (and delivery) intents, after noting the try and its parts. A refusal before any part went marks it failed at once, with its reason and the "Not sent" notification as any failure.
+     */
+    private suspend fun dispatch(id: Long, threadId: Long, address: String, body: String, subId: Int, reports: Boolean, attempt: Int) {
+        try {
+            val manager = smsManager(subId)
+            val parts = manager.divideMessage(body).ifEmpty { arrayListOf(body) }
+            app.sending.put(Sending(id, attempt, parts.size))
+            val sent = ArrayList<PendingIntent>(parts.size)
+            val delivered = if (reports) ArrayList<PendingIntent>(parts.size) else null
+            parts.indices.forEach { part ->
+                sent.add(statusIntent(SmsStatusReceiver.ACTION_SENT, id, attempt, part))
+                delivered?.add(statusIntent(SmsStatusReceiver.ACTION_DELIVERED, id, attempt, part))
+            }
+            manager.sendMultipartTextMessage(address, null, parts, sent, delivered)
+        } catch (e: Exception) {
+            Log.e(TAG, "The radio refused a message: ${e.javaClass.simpleName}")
+            if (app.store.moveFromOutbox(id, Telephony.TextBasedSmsColumns.MESSAGE_TYPE_FAILED)) {
+                app.store.setSmsStatus(id, Telephony.TextBasedSmsColumns.STATUS_NONE)
+                app.meta.put(MessageMeta("sms:$id", SendFailure.OTHER.name, null))
+                app.sendResults.tryEmit(id to SendOutcome.Failed(SendFailure.OTHER, 0))
+                if (app.visibleThread.value != threadId) MessageNotifications.showNotSent(app, app.people, threadId, address)
+            }
+        }
+    }
+
+    /**
+     * A part's result intent to [SmsStatusReceiver]: mutable, as the system adds the result's extras ("errorCode", the delivery report's PDU); explicit, and told apart by the message, the try and the part.
+     */
+    private fun statusIntent(action: String, id: Long, attempt: Int, part: Int): PendingIntent {
+        val intent = Intent(action, "sms-status://$id/$attempt/$part".toUri(), app, SmsStatusReceiver::class.java)
+            .putExtra(SmsStatusReceiver.EXTRA_ID, id)
+            .putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
+        return PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun smsManager(subId: Int): SmsManager {
+        val manager = app.getSystemService(SmsManager::class.java)
+        return if (SubscriptionManager.isValidSubscriptionId(subId)) manager.createForSubscriptionId(subId) else manager
+    }
+
+    private fun isActive(subId: Int): Boolean = try {
+        app.getSystemService(SubscriptionManager::class.java)?.isActiveSubscriptionId(subId) == true
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /** Whether the carrier gives SMS delivery reports (the owner's Orange does, `:diag`); true when it can't be read. */
+    private fun carrierReports(subId: Int): Boolean = if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) true else try {
+        app.getSystemService(CarrierConfigManager::class.java)?.getConfigForSubId(subId, CarrierConfigManager.KEY_MMS_SMS_DELIVERY_REPORT_ENABLED_BOOL)?.getBoolean(CarrierConfigManager.KEY_MMS_SMS_DELIVERY_REPORT_ENABLED_BOOL, true) ?: true
+    } catch (_: SecurityException) {
+        true
+    } catch (_: IllegalArgumentException) {
+        true
+    }
+
+    private fun isEmergency(address: String): Boolean = try {
+        app.getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(address) == true
+    } catch (_: Exception) {
+        // A device without telephony, or the check refused: treated as one, so nothing is changed in the text
+        true
+    }
+
+    companion object {
+        private const val TAG = "SmsSender"
+
+        /** How the platform counts [text] into parts (SPEC §4.3); the composer's counter and the details' type. */
+        fun length(text: String): SmsLength {
+            val counted = SmsMessage.calculateLength(text, false)
+            return SmsLength(parts = counted[0], units = counted[1], remaining = counted[2], unicode = counted[3] == SmsMessage.ENCODING_16BIT)
+        }
+    }
+}

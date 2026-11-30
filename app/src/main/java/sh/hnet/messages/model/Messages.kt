@@ -40,12 +40,7 @@ enum class Delivery {
 
     companion object {
         /** The SMS table's `status`: -1 none, 0 complete, 32 pending, 64 failed (`STATUS_*`); raw TP-Status values as 3GPP TS 23.040 groups them (0–31 completed, 32–63 still trying, the rest failed). */
-        fun ofSmsStatus(status: Int): Delivery = when {
-            status < 0 -> NONE
-            status <= 31 -> DELIVERED
-            status in 32..63 -> PENDING
-            else -> FAILED
-        }
+        fun ofSmsStatus(status: Int): Delivery = SendResults.delivery(status)
     }
 }
 
@@ -88,6 +83,7 @@ data class PendingMms(val size: Long?, val expiry: Long?)
  * @param sender The sender's address for a received message; null for one's own
  * @param text The SMS body, or the MMS's text parts joined
  * @param pending Set for an MMS not downloaded yet
+ * @param sent When the sender's network says it went (a received message's `date_sent`), when known
  */
 data class Message(
     val key: String,
@@ -105,6 +101,7 @@ data class Message(
     val subId: Int = -1,
     val pending: PendingMms? = null,
     val errorCode: Int = 0,
+    val sent: Long? = null,
 ) {
     val own: Boolean get() = box.own
 

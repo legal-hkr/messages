@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Sending SMS: the composer, replies to calls, messages waiting for service -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
 
     <!-- Uses the phone's radio, as Dialer declares it: a device without one still installs the app, which then shows its role card -->
     <uses-feature
@@ -56,6 +58,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
             tools:ignore="DiscouragedApi,LockedOrientationActivity">
             <!-- Portrait only (family rule): the layout has no landscape arrangement. Android 16+
                  ignores it only on large screens (smallest width 600 dp and up), not on phones. -->
@@ -98,6 +101,17 @@
                 <action android:name="android.provider.Telephony.SMS_DELIVER" />
             </intent-filter>
         </receiver>
+
+        <!-- The radio's results of the app's own sending (explicit intents only) -->
+        <receiver
+            android:name=".sms.SmsStatusReceiver"
+            android:exported="false" />
+
+        <!-- Messages waiting for service, tried again -->
+        <service
+            android:name=".sms.QueueJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- The carrier's MMS notifications, as the default messaging app -->
         <receiver

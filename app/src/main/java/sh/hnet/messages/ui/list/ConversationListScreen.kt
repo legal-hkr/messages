@@ -51,7 +51,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -210,6 +213,15 @@ private fun SnippetLine(row: ConversationRow, unread: Boolean) {
         Snippet.Failed -> SnippetText(stringResource(R.string.label_not_sent), colors.error, FontWeight.Medium, R.drawable.ic_error)
         Snippet.Queued -> SnippetText(stringResource(R.string.label_waiting_service), color, weight)
         Snippet.NotDownloaded -> SnippetText(stringResource(R.string.label_mms_message), color, weight, R.drawable.ic_download)
+        is Snippet.Draft -> {
+            // "Draft:" in primary, medium (SPEC §5.2.1), then the text as the line's other snippets
+            val text = buildAnnotatedString {
+                withStyle(SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium)) { append(stringResource(R.string.label_draft)) }
+                append(' ')
+                append(snippet.text)
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         is Snippet.Content -> {
             val body = snippet.text.ifEmpty { snippet.attachment?.let { stringResource(it.label()) }.orEmpty() }
             val text = when (val who = snippet.who) {

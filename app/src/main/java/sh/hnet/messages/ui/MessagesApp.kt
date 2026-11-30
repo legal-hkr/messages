@@ -44,7 +44,10 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.messages.DisplaySettings
@@ -65,6 +68,7 @@ import sh.hnet.messages.ui.settings.AppearanceScreen
 import sh.hnet.messages.ui.settings.LanguageScreen
 import sh.hnet.messages.ui.settings.LicensesScreen
 import sh.hnet.messages.ui.settings.ResetScreen
+import sh.hnet.messages.ui.settings.SendingScreen
 import sh.hnet.messages.ui.settings.SettingsRootScreen
 import sh.hnet.messages.ui.settings.WhatsNewScreen
 import sh.hnet.messages.ui.welcome.WizardScreen
@@ -93,6 +97,8 @@ fun MessagesApp(request: OpenRequest?) {
         val threadId = current.threadId ?: withContext(Dispatchers.IO) {
             runCatching { app.store.threadFor(current.addresses.toSet()) }.getOrNull()
         } ?: return@LaunchedEffect
+        // A link's text goes to the conversation's composer, never sent by itself (SPEC §3.2)
+        current.body?.takeIf { it.isNotBlank() }?.let { body -> app.pendingBodies.update { it + (threadId to body) } }
         openConversation(stack, threadId)
     }
 
@@ -123,6 +129,31 @@ fun MessagesApp(request: OpenRequest?) {
     val effects: FiniteAnimationSpec<Float> = motion.defaultEffectsSpec()
     val fastEffects: FiniteAnimationSpec<Float> = motion.fastEffectsSpec()
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() }
+    val undo = stringResource(R.string.button_undo)
+    /** Messages deleted with Undo (SPEC §2.6, as Contacts' delete): gone from the conversation at once, from the provider when the snackbar goes. */
+    val deleteWithUndo: (Set<String>, String) -> Unit = { keys, message ->
+        app.deletes.delete(keys)
+        scope.launch {
+            snackbars.currentSnackbarData?.dismiss()
+            // Carried out elsewhere meanwhile (the app left the screen, another delete): Undo has nothing left to offer
+            val watch = launch {
+                app.deletes.waiting.first { it != keys }
+                snackbars.currentSnackbarData?.dismiss()
+            }
+            val result = try {
+                snackbars.showSnackbar(message, actionLabel = undo, duration = SnackbarDuration.Short)
+            } catch (e: CancellationException) {
+                // The screen went (recreated, closed) with the snackbar: no Undo any more, so the delete is carried out
+                if (app.deletes.waiting.value == keys) app.deletes.commit()
+                throw e
+            } finally {
+                watch.cancel()
+            }
+            if (app.deletes.waiting.value == keys) {
+                if (result == SnackbarResult.ActionPerformed) app.deletes.undo() else app.deletes.commit()
+            }
+        }
+    }
     val messageNumber: (String) -> Unit = { number ->
         scope.launch {
             val threadId = withContext(Dispatchers.IO) { runCatching { app.store.threadFor(setOf(number)) }.getOrNull() } ?: return@launch
@@ -164,7 +195,7 @@ fun MessagesApp(request: OpenRequest?) {
                     }
                     entry<Screen.Conversation> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
-                        ConversationScreen(model, onBack = back, onOpenDetails = { stack.add(Screen.Details(key.threadId)) }, onMessageNumber = messageNumber)
+                        ConversationScreen(model, onBack = back, onOpenDetails = { stack.add(Screen.Details(key.threadId)) }, onMessageNumber = messageNumber, onDelete = deleteWithUndo)
                     }
                     entry<Screen.Details> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
@@ -173,12 +204,14 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.Settings> {
                         SettingsRootScreen(
                             onBack = back,
+                            onOpenSending = { stack.add(Screen.SettingsSending) },
                             onOpenAppearance = { stack.add(Screen.SettingsAppearance) },
                             onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
                             onOpenReset = { stack.add(Screen.SettingsReset) },
                             onOpenAbout = { stack.add(Screen.SettingsAbout) },
                         )
                     }
+                    entry<Screen.SettingsSending> { SendingScreen(onBack = back) }
                     entry<Screen.SettingsAppearance> { AppearanceScreen(onBack = back) }
                     entry<Screen.SettingsAbout> {
                         AboutScreen(

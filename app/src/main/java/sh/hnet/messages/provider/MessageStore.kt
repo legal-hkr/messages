@@ -104,7 +104,8 @@ class MessageStore(private val context: Context) {
      * exist. The conversation asks for more as it scrolls up (LOGIKA §3.1).
      */
     fun messages(threadId: Long, limit: Int, group: Boolean): Page {
-        val newestFirst = ArrayList<Message>(limit)
+        // A limit may be every message (Select all): no room asked for up front
+        val newestFirst = ArrayList<Message>(minOf(limit, PAGE_ROOM))
         var more = false
         resolver.query(threadUri(threadId), MESSAGE_COLUMNS, null, null, "normalized_date DESC")?.use { cursor ->
             val row = Row(cursor, threadId)
@@ -190,6 +191,103 @@ class MessageStore(private val context: Context) {
         return resolver.query(uri, arrayOf(Telephony.Sms.THREAD_ID), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: -1L
     }
 
+    /**
+     * Writes an SMS being sent to the outbox (LOGIKA §6, step 1) and returns its row; null when the provider refused it. [deliveryPending] marks it as waiting for its delivery report.
+     */
+    fun insertOutgoing(threadId: Long, address: String, body: String, subId: Int, deliveryPending: Boolean): Uri? {
+        val values = ContentValues().apply {
+            put(Telephony.Sms.THREAD_ID, threadId)
+            put(Telephony.Sms.ADDRESS, address)
+            put(Telephony.Sms.BODY, body)
+            put(Telephony.Sms.DATE, System.currentTimeMillis())
+            put(Telephony.Sms.READ, 1)
+            put(Telephony.Sms.SEEN, 1)
+            put(Telephony.Sms.TYPE, Telephony.TextBasedSmsColumns.MESSAGE_TYPE_OUTBOX)
+            put(Telephony.Sms.STATUS, if (deliveryPending) Telephony.TextBasedSmsColumns.STATUS_PENDING else Telephony.TextBasedSmsColumns.STATUS_NONE)
+            put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+        }
+        return resolver.insert(Telephony.Sms.CONTENT_URI, values)
+    }
+
+    /**
+     * An SMS's place (sent, failed, queued) and, for a failure, the carrier's code – only while it is still in the outbox, so an answer that comes late (or twice) can't move a message somewhere else. Returns whether it moved.
+     */
+    fun moveFromOutbox(id: Long, type: Int, errorCode: Int? = null): Boolean {
+        val values = ContentValues().apply {
+            put(Telephony.Sms.TYPE, type)
+            errorCode?.let { put(Telephony.Sms.ERROR_CODE, it) }
+        }
+        return resolver.update(smsUri(id), values, "${Telephony.Sms.TYPE} = ${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_OUTBOX}", null) == 1
+    }
+
+    /**
+     * An SMS taken for sending again: back to the outbox, keeping its place in the conversation (its `date`; the owner, 30 Nov 2026: several waiting messages tapped kept swapping places), the time of this try in `date_sent` – only from failed or waiting, in one step, so two taps (or a tap and the waiting messages' job) send it once. Returns whether this caller took it.
+     */
+    fun claimForResend(id: Long, deliveryPending: Boolean): Boolean {
+        val values = ContentValues().apply {
+            put(Telephony.Sms.TYPE, Telephony.TextBasedSmsColumns.MESSAGE_TYPE_OUTBOX)
+            put(Telephony.Sms.DATE_SENT, System.currentTimeMillis())
+            put(Telephony.Sms.ERROR_CODE, 0)
+            put(Telephony.Sms.STATUS, if (deliveryPending) Telephony.TextBasedSmsColumns.STATUS_PENDING else Telephony.TextBasedSmsColumns.STATUS_NONE)
+        }
+        val from = "${Telephony.Sms.TYPE} IN (${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_FAILED}, ${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_QUEUED})"
+        return resolver.update(smsUri(id), values, from, null) == 1
+    }
+
+    /**
+     * Messages left in the outbox for longer than [olderThanMs] (the radio's answer never came: the phone restarted, the process died between the provider and the radio) become failed, so they can be sent again. Returns their ids.
+     */
+    fun failStaleOutbox(olderThanMs: Long): List<Long> {
+        // The last try counts: a message sent again keeps its first date and has the try's time in date_sent
+        val where = "${Telephony.Sms.TYPE} = ${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_OUTBOX} AND max(${Telephony.Sms.DATE}, ifnull(${Telephony.Sms.DATE_SENT}, 0)) < ?"
+        val args = arrayOf((System.currentTimeMillis() - olderThanMs).toString())
+        val ids = resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), where, args, null)?.use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }.orEmpty()
+        return ids.filter { moveFromOutbox(it, Telephony.TextBasedSmsColumns.MESSAGE_TYPE_FAILED) }
+    }
+
+    fun setSmsStatus(id: Long, status: Int) {
+        resolver.update(smsUri(id), ContentValues().apply { put(Telephony.Sms.STATUS, status) }, null, null)
+    }
+
+    /** An SMS as sending needs it again: its thread, address, text, SIM, place and delivery status. */
+    data class SmsRow(val id: Long, val threadId: Long, val address: String, val body: String, val subId: Int, val type: Int, val status: Int)
+
+    fun smsRow(id: Long): SmsRow? = resolver.query(
+        smsUri(id),
+        arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.SUBSCRIPTION_ID, Telephony.Sms.TYPE, Telephony.Sms.STATUS),
+        null,
+        null,
+        null,
+    )?.use { c -> if (c.moveToFirst()) SmsRow(id, c.getLong(0), c.getString(1).orEmpty(), c.getString(2).orEmpty(), c.getInt(3), c.getInt(4), c.getInt(5)) else null }
+
+    /** Every SMS waiting for service (`QUEUED`), oldest first. */
+    fun queued(): List<Long> = resolver.query(
+        Telephony.Sms.CONTENT_URI,
+        arrayOf("_id"),
+        "${Telephony.Sms.TYPE} = ${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_QUEUED}",
+        null,
+        "${Telephony.Sms.DATE} ASC",
+    )?.use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }.orEmpty()
+
+    /** The SIM a conversation's newest received message came on; null when none is known. */
+    fun lastReceivedSubId(threadId: Long): Int? = resolver.query(
+        Telephony.Sms.CONTENT_URI,
+        arrayOf(Telephony.Sms.SUBSCRIPTION_ID),
+        "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.TYPE} = ${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_INBOX}",
+        arrayOf(threadId.toString()),
+        "${Telephony.Sms.DATE} DESC",
+    )?.use { c -> if (c.moveToFirst()) c.getInt(0).takeIf { it >= 0 } else null }
+
+    /** Deletes messages by their keys ("sms:12", "mms:7"); the provider removes a thread left without messages itself. */
+    fun delete(keys: Collection<String>) {
+        val sms = keys.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() }
+        val mms = keys.filter { it.startsWith("mms:") }.mapNotNull { it.removePrefix("mms:").toLongOrNull() }
+        sms.chunked(MAX_IN).forEach { ids -> resolver.delete(Telephony.Sms.CONTENT_URI, "_id IN (${ids.joinToString(",")})", null) }
+        mms.chunked(MAX_IN).forEach { ids -> resolver.delete(Telephony.Mms.CONTENT_URI, "_id IN (${ids.joinToString(",")})", null) }
+    }
+
+    fun smsUri(id: Long): Uri = Telephony.Sms.CONTENT_URI.buildUpon().appendPath(id.toString()).build()
+
     /** The thread of exactly these participants, made when there is none yet (`Threads.getOrCreateThreadId`). */
     fun threadFor(addresses: Set<String>): Long = Telephony.Threads.getOrCreateThreadId(context, addresses)
 
@@ -213,6 +311,7 @@ class MessageStore(private val context: Context) {
         private val subjectCharset = c.getColumnIndexOrThrow("sub_cs")
         private val size = c.getColumnIndexOrThrow("m_size")
         private val expiry = c.getColumnIndexOrThrow("exp")
+        private val dateSent = c.getColumnIndexOrThrow("date_sent")
 
         fun message(threadIdColumn: Boolean): Message? {
             val rowId = c.getLong(id)
@@ -225,6 +324,7 @@ class MessageStore(private val context: Context) {
                         key = "sms:$rowId", id = rowId, transport = Transport.SMS, threadId = thread, date = c.getLong(date), box = box,
                         sender = if (box == Box.INBOX) c.getString(address) else null, text = c.getString(body).orEmpty(), read = c.getInt(read) != 0,
                         delivery = if (c.isNull(status)) Delivery.NONE else Delivery.ofSmsStatus(c.getInt(status)), subId = c.getInt(subId), errorCode = c.getInt(errorCode),
+                        sent = c.longOrNull(dateSent),
                     )
                 }
                 "mms" -> {
@@ -235,6 +335,7 @@ class MessageStore(private val context: Context) {
                     Message(
                         key = "mms:$rowId", id = rowId, transport = Transport.MMS, threadId = thread, date = c.getLong(date), box = box, sender = null, text = "",
                         subject = decodeSubject(c.getString(subject), c.getInt(subjectCharset)), read = c.getInt(read) != 0, subId = c.getInt(subId), pending = pending,
+                        sent = c.longOrNull(dateSent)?.let { it * 1000 },
                     )
                 }
                 else -> null
@@ -245,6 +346,9 @@ class MessageStore(private val context: Context) {
     }
 
     private companion object {
+        /** Room for a page of messages before it is read. */
+        private const val PAGE_ROOM = 256
+
         val MMS_SMS: Uri = "content://mms-sms/".toUri()
         val SIMPLE_THREADS: Uri = Telephony.Threads.CONTENT_URI.buildUpon().appendQueryParameter("simple", "true").build()
         val CANONICAL_ADDRESSES: Uri = "content://mms-sms/canonical-addresses".toUri()
@@ -256,7 +360,7 @@ class MessageStore(private val context: Context) {
         val MESSAGE_COLUMNS = arrayOf(
             "_id", "thread_id", "transport_type", "normalized_date", "read", "sub_id",
             "address", "body", "type", "status", "error_code",
-            "msg_box", "m_type", "sub", "sub_cs", "m_size", "exp",
+            "msg_box", "m_type", "sub", "sub_cs", "m_size", "exp", "date_sent",
         )
 
         /** The same for the newest message of each thread (`content://mms-sms/conversations`), which can't give `transport_type` (verified on the emulator, 29 Nov 2026: "no such column"). */

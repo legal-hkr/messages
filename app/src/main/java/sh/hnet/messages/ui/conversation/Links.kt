@@ -1,22 +1,25 @@
 package sh.hnet.messages.ui.conversation
 
 import android.content.Context
+import android.os.Build
 import android.text.SpannableString
 import android.text.style.URLSpan
 import android.text.util.Linkify
 import android.util.LruCache
+import android.app.ActivityOptions
+import android.view.textclassifier.TextClassification
 import android.view.textclassifier.TextClassificationManager
 import android.view.textclassifier.TextClassifier
 import android.view.textclassifier.TextLinks
 
 /** What a recognized piece of text is (SPEC §5.3.3). */
-enum class LinkKind { URL, EMAIL, PHONE, ADDRESS }
+enum class LinkKind { URL, EMAIL, PHONE, ADDRESS, DATE }
 
 /** A recognized piece of a message's text: [start] to [end], and what opening it uses ([value]: the address, number or link). */
 data class TextLink(val start: Int, val end: Int, val kind: LinkKind, val value: String)
 
 /**
- * Links, numbers, e-mail and street addresses in a message, offline (SPEC §5.3.3, LOGIKA §5): the system's text classifier (AOSP's runs on the phone, in ExtServices), else Android's `Linkify` patterns, which know no street addresses. Remembered per message, so scrolling doesn't classify again. Classifying blocks: off the main thread.
+ * Links, numbers, e-mail and street addresses and dates in a message, offline (SPEC §5.3.3, LOGIKA §5): the system's text classifier (AOSP's runs on the phone, in ExtServices), else Android's `Linkify` patterns, which know no street addresses or dates. Remembered per message, so scrolling doesn't classify again. Classifying blocks: off the main thread.
  */
 object Links {
     private val cache = LruCache<String, List<TextLink>>(512)
@@ -69,5 +72,27 @@ object Links {
         TextClassifier.TYPE_EMAIL to LinkKind.EMAIL,
         TextClassifier.TYPE_PHONE to LinkKind.PHONE,
         TextClassifier.TYPE_ADDRESS to LinkKind.ADDRESS,
+        TextClassifier.TYPE_DATE to LinkKind.DATE,
+        TextClassifier.TYPE_DATE_TIME to LinkKind.DATE,
     )
+
+    /**
+     * A date's action, as the classifier offers it for that piece of the text (typically the calendar app at that day): the date itself isn't public in a text link, so the classifier's own action is taken. False when it offers none.
+     */
+    fun openDate(context: Context, text: String, link: TextLink): Boolean {
+        val classifier = context.getSystemService(TextClassificationManager::class.java)?.textClassifier ?: return false
+        return try {
+            val action = classifier.classifyText(TextClassification.Request.Builder(text, link.start, link.end).build()).actions.firstOrNull() ?: return false
+            // The app is on screen and the user tapped: the classifier's intent may open its activity (Android 16 asks the sender to say so; before, the platform's default)
+            val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS).toBundle()
+            } else {
+                null
+            }
+            action.actionIntent.send(context, 0, null, null, null, null, options)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

@@ -23,11 +23,30 @@ private val Context.settings by preferencesDataStore("settings", corruptionHandl
  */
 data class DisplaySettings(val lastFirst: Boolean = false, val avatarColors: Boolean = true)
 
+/**
+ * Settings › Sending (SPEC §5.17.1).
+ *
+ * @param deliveryReports Ask for SMS delivery reports (where the carrier gives them)
+ * @param withoutPolish Send the Polish letters as plain ones (W7, off by default)
+ * @param partCounter The ring around Send with the parts (the owner, 30 Nov 2026: off by default – SMS are unlimited in nearly every plan)
+ */
+data class SendingSettings(val deliveryReports: Boolean = true, val withoutPolish: Boolean = false, val partCounter: Boolean = false)
+
 /** Choices the user made in the UI that outlive the process (app-private, not backed up by the system). */
 class Preferences(private val context: Context) {
     val display: Flow<DisplaySettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
         DisplaySettings(lastFirst = it[LAST_FIRST] ?: false, avatarColors = it[AVATAR_COLORS] ?: true)
     }.distinctUntilChanged()
+
+    val sending: Flow<SendingSettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
+        SendingSettings(deliveryReports = it[DELIVERY_REPORTS] ?: true, withoutPolish = it[WITHOUT_POLISH] ?: false, partCounter = it[PART_COUNTER] ?: false)
+    }.distinctUntilChanged()
+
+    suspend fun setDeliveryReports(on: Boolean) = context.settings.edit { it[DELIVERY_REPORTS] = on }
+
+    suspend fun setWithoutPolish(on: Boolean) = context.settings.edit { it[WITHOUT_POLISH] = on }
+
+    suspend fun setPartCounter(on: Boolean) = context.settings.edit { it[PART_COUNTER] = on }
 
     suspend fun setLastFirst(on: Boolean) = context.settings.edit { it[LAST_FIRST] = on }
 
@@ -39,5 +58,8 @@ class Preferences(private val context: Context) {
     private companion object {
         val LAST_FIRST = booleanPreferencesKey("last_first")
         val AVATAR_COLORS = booleanPreferencesKey("avatar_colors")
+        val DELIVERY_REPORTS = booleanPreferencesKey("delivery_reports")
+        val WITHOUT_POLISH = booleanPreferencesKey("without_polish")
+        val PART_COUNTER = booleanPreferencesKey("part_counter")
     }
 }

@@ -10,6 +10,7 @@ sealed interface Screen : NavKey {
     @Serializable data class Conversation(val threadId: Long) : Screen
     @Serializable data class Details(val threadId: Long) : Screen
     @Serializable data object Settings : Screen
+    @Serializable data object SettingsSending : Screen
     @Serializable data object SettingsAppearance : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen
@@ -20,6 +21,6 @@ sealed interface Screen : NavKey {
 }
 
 /**
- * A conversation an intent asked for (a notification, `sms:` links, Dialer's and Contacts' Message), by its thread or its addresses (the thread is found or made off the main thread). [id] tells requests apart, also across a recreated activity or process (the time it came, in nanoseconds since boot).
+ * A conversation an intent asked for (a notification, `sms:` links, Dialer's and Contacts' Message), by its thread or its addresses (the thread is found or made off the main thread), with a link's text ([body]) for the composer, never sent by itself. [id] tells requests apart, also across a recreated activity or process (the time it came, in nanoseconds since boot).
  */
-data class OpenRequest(val id: Long, val threadId: Long? = null, val addresses: List<String> = emptyList())
+data class OpenRequest(val id: Long, val threadId: Long? = null, val addresses: List<String> = emptyList(), val body: String? = null)

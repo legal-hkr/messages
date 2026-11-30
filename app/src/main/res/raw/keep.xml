@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The exact part count's strings (SPEC-part-counter §4.4): the header of Send's long-press menu, which comes with scheduling (stage 4a). Kept until then. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@string/label_counter,@string/label_parts_counter,@string/label_without_polish" />
