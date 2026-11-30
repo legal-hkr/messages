@@ -41,7 +41,7 @@ private enum class License(@param:StringRes val label: Int, @param:RawRes val te
  * carries (`datastore-preferences-external-protobuf`, BSD 3-Clause).
  */
 private val COMPONENTS = listOf(
-    "AndroidX (Jetpack Compose, Material 3, Navigation 3, DataStore, Lifecycle, Activity, Core)" to License.APACHE,
+    "AndroidX (Jetpack Compose, Material 3, Navigation 3, Room, DataStore, Lifecycle, Activity, Core)" to License.APACHE,
     "Protocol Buffers (in DataStore)" to License.BSD,
     "Kotlin" to License.APACHE,
     "kotlinx.coroutines" to License.APACHE,
