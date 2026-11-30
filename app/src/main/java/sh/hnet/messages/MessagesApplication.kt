@@ -19,8 +19,10 @@ import sh.hnet.messages.data.SendingDao
 import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.SendOutcome
+import sh.hnet.messages.notify.ConversationShortcuts
 import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.provider.MessageStore
+import sh.hnet.messages.sms.FlashMessages
 import sh.hnet.messages.sms.QueueJob
 import sh.hnet.messages.sms.ServiceWatch
 import sh.hnet.messages.sms.SmsSender
@@ -48,7 +50,7 @@ class MessagesApplication : Application() {
 
     val sender: SmsSender by lazy { SmsSender(this) }
 
-    val deletes: DeleteQueue by lazy { DeleteQueue(appScope, store, database) }
+    val deletes: DeleteQueue by lazy { DeleteQueue(appScope, store, database) { ConversationShortcuts.prune(this, store) } }
 
     /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
     val pendingBodies = MutableStateFlow<Map<Long, String>>(emptyMap())
@@ -74,6 +76,11 @@ class MessagesApplication : Application() {
             } catch (_: Exception) {
                 // Without the role nothing can be sent anyway
             }
+        }
+        // Flash messages left unanswered (the process ended, the phone restarted): their notifications back, the way to their window; shortcuts of conversations gone meanwhile dropped
+        appScope.launch(Dispatchers.IO) {
+            runCatching { FlashMessages.all(this@MessagesApplication).forEach { (id, flash) -> MessageNotifications.showFlash(this@MessagesApplication, people, id, flash) } }
+            ConversationShortcuts.prune(this@MessagesApplication, store)
         }
     }
 

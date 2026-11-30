@@ -92,6 +92,23 @@
             android:exported="false"
             android:targetActivity=".MainActivity" />
 
+        <!-- Flash (class 0) messages: a translucent window over anything, also over the lock screen; its own task, out of recents -->
+        <activity
+            android:name=".ui.flash.FlashActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Messages.Flash"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+
+        <!-- Reply and Mark as read from a conversation's notification (the app's own explicit intents) -->
+        <receiver
+            android:name=".notify.NotificationActions"
+            android:exported="false" />
+
         <!-- Received SMS, as the default messaging app (the system's broadcast only) -->
         <receiver
             android:name=".sms.SmsDeliverReceiver"

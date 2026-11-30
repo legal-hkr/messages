@@ -3,6 +3,7 @@ package sh.hnet.messages.sms
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.provider.Telephony
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
@@ -12,12 +13,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.notify.MessageNotifications
+import sh.hnet.messages.ui.flash.FlashActivity
 
 /**
  * Receives SMS as the default messaging app (LOGIKA §7, D1: from stage 1a, so nothing is lost while
  * the app holds the role): writes it to the provider's inbox, then the conversation's notification
- * unless the conversation is on screen. The system has already dropped messages from blocked numbers.
- * Flash (class 0) and "replace" messages are kept as ordinary ones until stage 1b-2 handles them.
+ * unless the conversation is on screen. The system has already dropped messages from blocked numbers
+ * and type 0 pings. A flash (class 0) message isn't written: it waits in [FlashMessages] for its
+ * window ([sh.hnet.messages.ui.flash.FlashActivity]); a "replace" message takes the place of the
+ * sender's earlier one with the same protocol.
  */
 class SmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,13 +30,21 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)?.filterNotNull().orEmpty()
         if (parts.isEmpty()) return
         val subId = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-        val pending = goAsync()
+        receive(app, parts, subId, goAsync())
+    }
+
+    /** One received message's [parts], as the system delivered them (or, in the debug build, as a test hands them over). */
+    fun receive(app: MessagesApplication, parts: List<SmsMessage>, subId: Int, pending: PendingResult?) {
         val first = parts.first()
         // A message without a sender's address is still kept (under an empty one): never dropped
         val address = first.displayOriginatingAddress ?: first.originatingAddress ?: ""
         val body = parts.joinToString("") { it.displayMessageBody.orEmpty() }
         app.appScope.launch(Dispatchers.IO) {
             try {
+                if (first.messageClass == SmsMessage.MessageClass.CLASS_0) {
+                    flash(app, Flash(address, body, subId, System.currentTimeMillis(), first.timestampMillis, first.protocolIdentifier, first.isReplyPathPresent, first.serviceCenterAddress))
+                    return@launch
+                }
                 val threadId = try {
                     store(app, first, address, body, subId)
                 } catch (e: Exception) {
@@ -52,22 +64,46 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
-                pending.finish()
+                pending?.finish()
             }
         }
     }
 
     private fun store(app: MessagesApplication, first: SmsMessage, address: String, body: String, subId: Int): Long? {
+        val date = System.currentTimeMillis()
+        if (first.isReplace) return app.store.replaceReceived(address, body, date, first.timestampMillis, subId, first.protocolIdentifier, first.isReplyPathPresent, first.serviceCenterAddress)
         return app.store.insertReceived(
             address = address,
             body = body,
-            date = System.currentTimeMillis(),
+            date = date,
             sent = first.timestampMillis,
             subId = subId,
             protocol = first.protocolIdentifier,
             replyPath = first.isReplyPathPresent,
             serviceCenter = first.serviceCenterAddress,
         )
+    }
+
+    /**
+     * A flash message (SPEC §5.3.9): kept for its window; the notification on the "Flash messages" channel always (it goes when the message is answered, so leaving the window loses nothing). With the screen on – also on the lock screen – the window opens over anything; with the screen off only the notification, and the window opens from it.
+     */
+    private fun flash(app: MessagesApplication, flash: Flash) {
+        val id = try {
+            FlashMessages.add(app, flash)
+        } catch (e: Exception) {
+            // Can't be kept for the window: the notification carries the text, so it isn't lost silently
+            Log.e(TAG, "Couldn't keep a flash message: ${e.javaClass.simpleName}")
+            MessageNotifications.showNotStored(app, flash.address, flash.body)
+            return
+        }
+        MessageNotifications.showFlash(app, app.people, id, flash)
+        if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
+        try {
+            // The system lets the default messaging app start it for a flash message; a start refused anyway fails quietly and the notification stays the way in
+            app.startActivity(FlashActivity.intent(app))
+        } catch (e: Exception) {
+            Log.i(TAG, "The flash window waits for its notification: ${e.javaClass.simpleName}")
+        }
     }
 
     private companion object {

@@ -5,34 +5,46 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
+import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
+import android.content.LocusId
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.drawable.Icon
 import android.util.Size
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import java.util.Locale
 import sh.hnet.messages.MainActivity
 import sh.hnet.messages.R
 import sh.hnet.messages.contacts.People
 import sh.hnet.messages.contacts.Person as Contact
+import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Avatars
 import sh.hnet.messages.model.Box
 import sh.hnet.messages.provider.MessageStore
+import sh.hnet.messages.sms.Flash
+import sh.hnet.messages.ui.flash.FlashActivity
 import sh.hnet.messages.ui.components.AVATAR_PALETTE
 import sh.hnet.messages.ui.components.formatAddress
 
 /**
- * The app's notifications (SPEC §5.12, LOGIKA §9): one per conversation with its unread messages.
- * Stage 1a posts them plain – tap opens the conversation; Reply, Mark as read, the conversation's
- * shortcut and bubbles come with stage 1b-2. Logs and notifications carry nothing but what the user sees.
+ * The app's notifications (SPEC §5.12, LOGIKA §9): one per conversation with its unread messages, a
+ * conversation the system knows (its shortcut), with Reply and Mark as read; flash messages; not sent.
+ * Bubbles come with 3b, one-time codes with 4a. Logs and notifications carry nothing but what the user sees.
  */
 object MessageNotifications {
     const val CHANNEL_MESSAGES = "messages"
     const val CHANNEL_FAILED = "failed"
+    const val CHANNEL_FLASH = "flash"
+
+    /** A flash message waiting for its window; its id is the message's. */
+    private const val TAG_FLASH = "flash"
 
     /** The notification of a conversation is tagged so; its id is the thread's. */
     private const val TAG_CONVERSATION = "conversation"
@@ -49,6 +61,9 @@ object MessageNotifications {
     /** A received SMS the provider wouldn't take. */
     private const val TAG_NOT_STORED = "not_stored"
 
+    /** The group of notifications posted without sound or a pop-up. */
+    private const val GROUP_SILENT = "silent"
+
     /** How many of a conversation's unread messages the notification shows. */
     private const val SHOWN_MESSAGES = 8
 
@@ -60,6 +75,7 @@ object MessageNotifications {
             listOf(
                 NotificationChannel(CHANNEL_MESSAGES, context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(CHANNEL_FAILED, context.getString(R.string.channel_failed), NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_FLASH, context.getString(R.string.channel_flash), NotificationManager.IMPORTANCE_HIGH),
             ),
         )
     }
@@ -74,18 +90,18 @@ object MessageNotifications {
     )
 
     /**
-     * Posts (or replaces) [threadId]'s notification with its unread received messages, oldest first;
-     * removes it when nothing is unread any more. [alert] false updates it silently.
+     * Posts (or replaces) [threadId]'s notification with its unread received messages, oldest first, as a conversation the system knows (its long-lived shortcut, pushed first; its locus); removes it when nothing is unread any more. Actions: Reply (one person who can be answered; sent as any message, the reply then shown in the notification) and Mark as read. [alert] false updates it silently; [reply] adds the user's reply after the messages (posted right after it was sent, before they are marked read).
      */
-    fun showConversation(context: Context, store: MessageStore, people: People, threadId: Long, manyColors: Boolean, alert: Boolean = true) {
+    fun showConversation(context: Context, store: MessageStore, people: People, threadId: Long, manyColors: Boolean, alert: Boolean = true, reply: String? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val participants = store.participants(threadId)
         val group = participants.size > 1
         val unread = store.messages(threadId, SHOWN_MESSAGES * 4, group).messages.filter { it.box == Box.INBOX && !it.read }.takeLast(SHOWN_MESSAGES)
-        if (unread.isEmpty()) {
+        if (unread.isEmpty() && reply == null) {
             manager.cancel(TAG_CONVERSATION, threadId.toInt())
             return
         }
+        val shortcut = ConversationShortcuts.push(context, store, people, threadId, manyColors)
         val me = Person.Builder().setName(context.getString(R.string.label_you)).build()
         val persons = HashMap<String, Person>()
         fun person(address: String): Person = persons.getOrPut(address) {
@@ -99,29 +115,79 @@ object MessageNotifications {
         val style = Notification.MessagingStyle(me)
         if (group) {
             style.setGroupConversation(true)
-            style.setConversationTitle(participants.joinToString { people.of(it)?.let { p -> p.given ?: p.name } ?: formatAddress(context, it) })
+            style.setConversationTitle(ConversationShortcuts.title(context, people, participants))
         }
         unread.forEach { message ->
             val sender = message.sender ?: participants.firstOrNull() ?: ""
             val text = message.text.ifBlank { message.subject ?: context.getString(if (message.pending != null) R.string.label_mms_message else R.string.label_attachment) }
             style.addMessage(Notification.MessagingStyle.Message(text, message.date, person(sender)))
         }
-        val notification = Notification.Builder(context, CHANNEL_MESSAGES)
+        // The user's own reply: no sender (the style's user)
+        reply?.let { style.addMessage(Notification.MessagingStyle.Message(it, System.currentTimeMillis(), null as Person?)) }
+        val builder = Notification.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setStyle(style)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openConversation(context, threadId))
             .setAutoCancel(true)
-            .setOnlyAlertOnce(!alert)
+            .setOnlyAlertOnce(!alert || reply != null)
             .setShowWhen(true)
-            .setWhen(unread.last().date)
+            .setWhen(unread.lastOrNull()?.date ?: System.currentTimeMillis())
             .setNumber(unread.size)
+        shortcut?.let { builder.setShortcutId(it).setLocusId(LocusId(it)) }
+        // Silent also when posted anew (the old one dismissed, a new thread): the user's own reply never rings. The framework's way (NotificationCompat.setSilent's): a group that alerts only for its summary, which it never has
+        if (!alert || reply != null) builder.setGroup(GROUP_SILENT).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        // Reply only where an SMS can go: one person, not a sender name; a group's (MMS) comes with group sending. It stays after a reply: more can follow
+        val single = participants.singleOrNull()
+        if (single != null && Addresses.canReply(single)) builder.addAction(replyAction(context, threadId, single))
+        if (unread.isNotEmpty()) builder.addAction(markReadAction(context, threadId))
+        manager.notify(TAG_CONVERSATION, threadId.toInt(), builder.build())
+    }
+
+    /** Reply (SPEC §5.12): the text typed in the notification, sent by [NotificationActions]; semantic, so the system and wearables know it. */
+    private fun replyAction(context: Context, threadId: Long, address: String): Notification.Action {
+        val input = RemoteInput.Builder(NotificationActions.KEY_REPLY).setLabel(context.getString(R.string.action_reply)).build()
+        // Mutable: the system adds the typed text; explicit, to the app's own receiver. The thread and the address are in its data, which a fill-in can't change
+        val intent = PendingIntent.getBroadcast(context, threadId.toInt(), NotificationActions.intent(context, NotificationActions.ACTION_REPLY, threadId, address), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_send), context.getString(R.string.action_reply), intent)
+            .addRemoteInput(input)
+            .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+            .setAllowGeneratedReplies(true)
             .build()
-        manager.notify(TAG_CONVERSATION, threadId.toInt(), notification)
+    }
+
+    /** Mark as read (SPEC §5.12), without opening the app. */
+    private fun markReadAction(context: Context, threadId: Long): Notification.Action {
+        val intent = PendingIntent.getBroadcast(context, threadId.toInt(), NotificationActions.intent(context, NotificationActions.ACTION_MARK_READ, threadId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_done), context.getString(R.string.action_mark_read), intent)
+            .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .build()
     }
 
     fun cancelConversation(context: Context, threadId: Long) {
         context.getSystemService(NotificationManager::class.java).cancel(TAG_CONVERSATION, threadId.toInt())
+    }
+
+    /**
+     * A flash message waiting for its window (SPEC §5.3.9, the "Flash messages" channel): "Message from: (sender)" and its text; a tap opens the window. Taken away when the window shows it.
+     */
+    fun showFlash(context: Context, people: People, id: String, flash: Flash) {
+        val name = if (flash.address.isBlank()) context.getString(R.string.label_unknown_sender) else people.of(flash.address)?.name ?: formatAddress(context, flash.address)
+        val open = PendingIntent.getActivity(context, 0, FlashActivity.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = Notification.Builder(context, CHANNEL_FLASH)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.title_flash_from, name))
+            .setContentText(flash.body)
+            .setStyle(Notification.BigTextStyle().bigText(flash.body))
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(TAG_FLASH, id.hashCode(), notification)
+    }
+
+    fun cancelFlash(context: Context, id: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(TAG_FLASH, id.hashCode())
     }
 
     /** MMS came while the app can't download them yet (LOGIKA D1): kept, downloaded by stage 2a while the carrier still holds them. */
@@ -190,31 +256,80 @@ object MessageNotifications {
     private fun avatar(context: Context, contact: Contact?, address: String, manyColors: Boolean): Bitmap? {
         contact ?: return null
         val px = (AVATAR_DP * context.resources.displayMetrics.density).toInt()
-        (contact.largePhoto ?: contact.photo)?.let { photo ->
-            try {
-                return context.contentResolver.loadThumbnail(photo.toUri(), Size(px, px), null)
-            } catch (_: Exception) {
-                // Gone or unreadable: the letters stand in
+        return avatarBitmap(context, contact, address, manyColors, px, adaptive = false)
+    }
+
+    /**
+     * An avatar as a bitmap of [px]: the contact's photo, else its letters on its color, else (no contact) the person sign on the neutral container. [adaptive] fills the square edge to edge with the letters in its middle two thirds, for a launcher shortcut's mask; otherwise a circle.
+     */
+    /** A sign (the group's) on the neutral container, as [avatarBitmap] draws an address without a contact. */
+    fun signBitmap(context: Context, icon: Int, px: Int, adaptive: Boolean): Bitmap {
+        val bitmap = createBitmap(px, px)
+        val canvas = Canvas(bitmap)
+        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.notification_secondary_container) }
+        if (adaptive) canvas.drawRect(0f, 0f, px.toFloat(), px.toFloat(), background) else canvas.drawCircle(px / 2f, px / 2f, px / 2f, background)
+        drawSign(context, canvas, icon, px, if (adaptive) px * 2 / 3 else px, R.color.notification_on_secondary_container)
+        return bitmap
+    }
+
+    private fun drawSign(context: Context, canvas: Canvas, icon: Int, px: Int, inner: Int, tint: Int) {
+        val sign = context.getDrawable(icon)?.mutate() ?: return
+        val size = inner / 2
+        sign.setTint(context.getColor(tint))
+        sign.setBounds((px - size) / 2, (px - size) / 2, (px + size) / 2, (px + size) / 2)
+        sign.draw(canvas)
+    }
+
+    fun avatarBitmap(context: Context, contact: Contact?, address: String, manyColors: Boolean, px: Int, adaptive: Boolean): Bitmap {
+        contact?.let { c ->
+            (c.largePhoto ?: c.photo)?.let { photo ->
+                try {
+                    val thumb = context.contentResolver.loadThumbnail(photo.toUri(), Size(px, px), null)
+                    if (adaptive) {
+                        // The mask keeps about the middle two thirds: the photo there, on its own color around
+                        val square = createBitmap(px, px)
+                        val canvas = Canvas(square)
+                        canvas.drawColor(context.getColor(R.color.notification_secondary_container))
+                        val inner = px * 2 / 3
+                        val at = (px - inner) / 2f
+                        canvas.drawBitmap(thumb.scale(inner, inner), at, at, null)
+                        return square
+                    }
+                    val round = createBitmap(px, px)
+                    val canvas = Canvas(round)
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(thumb.scale(px, px), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+                    canvas.drawCircle(px / 2f, px / 2f, px / 2f, paint)
+                    return round
+                } catch (_: Exception) {
+                    // Gone or unreadable: the letters stand in
+                }
             }
         }
-        val (fill, on) = if (manyColors) {
-            AVATAR_PALETTE[Avatars.color(contact.lookupKey)]
-        } else {
-            when (Avatars.tone(contact.lookupKey)) {
+        val (fill, on) = when {
+            contact == null -> R.color.notification_secondary_container to R.color.notification_on_secondary_container
+            manyColors -> AVATAR_PALETTE[Avatars.color(contact.lookupKey)]
+            else -> when (Avatars.tone(contact.lookupKey)) {
                 0 -> R.color.notification_primary_container to R.color.notification_on_primary_container
                 1 -> R.color.notification_secondary_container to R.color.notification_on_secondary_container
                 else -> R.color.notification_tertiary_container to R.color.notification_on_tertiary_container
             }
         }
-        val letters = contact.initials ?: Avatars.initial(contact.name.ifBlank { address }, Locale.getDefault())
         val bitmap = createBitmap(px, px)
         val canvas = Canvas(bitmap)
-        canvas.drawCircle(px / 2f, px / 2f, px / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(fill) })
+        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(fill) }
+        if (adaptive) canvas.drawRect(0f, 0f, px.toFloat(), px.toFloat(), background) else canvas.drawCircle(px / 2f, px / 2f, px / 2f, background)
+        // The adaptive icon's mask keeps about its middle two thirds
+        val inner = if (adaptive) px * 2 / 3 else px
+        if (contact == null) {
+            drawSign(context, canvas, R.drawable.ic_person, px, inner, on)
+            return bitmap
+        }
+        val letters = contact.initials ?: Avatars.initial(contact.name.ifBlank { address }, Locale.getDefault())
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = context.getColor(on)
             textAlign = Paint.Align.CENTER
             // As the app's avatar: two letters a little smaller
-            textSize = px * if (letters.length > 1) 0.36f else 0.42f
+            textSize = inner * if (letters.length > 1) 0.36f else 0.42f
         }
         val baseline = px / 2f - (paint.descent() + paint.ascent()) / 2f
         canvas.drawText(letters, px / 2f, baseline, paint)

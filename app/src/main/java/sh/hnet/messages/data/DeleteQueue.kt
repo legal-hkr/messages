@@ -13,7 +13,7 @@ import sh.hnet.messages.provider.MessageStore
 /**
  * Deleting messages with Undo (SPEC §2.6; the family's delayed delete where data lives in a system provider, as Contacts' `DeleteQueue`): the messages leave the conversation at once, the provider is told only when the Undo snackbar has gone or the app has left the screen. One delete waits at a time: the next one carries out the one before.
  */
-class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase) {
+class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase, private val deleted: () -> Unit = {}) {
     private val _waiting = MutableStateFlow<Set<String>?>(null)
 
     /** The messages (keys) whose delete can still be undone. */
@@ -47,6 +47,8 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
                 // What the app kept about them goes too
                 database.meta().deleteAll(keys.toList())
                 database.sending().delete(keys.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
+                // A conversation left without messages is gone: its shortcut too
+                deleted()
                 // The views read the provider again a moment after it changed; until then the messages stay out of sight
                 delay(LINGER)
             } catch (e: Exception) {

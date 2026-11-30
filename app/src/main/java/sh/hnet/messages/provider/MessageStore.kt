@@ -160,27 +160,31 @@ class MessageStore(private val context: Context) {
         }
 
     /** Marks a conversation's received messages read and seen (it is on screen, SPEC §5.3.2). */
-    fun markRead(threadId: Long) {
+    /** Marks [threadId]'s messages read; with [upTo], only those that came by then (a message arriving meanwhile stays unread). */
+    fun markRead(threadId: Long, upTo: Long? = null) {
         val values = ContentValues().apply {
             put("read", 1)
             put("seen", 1)
         }
-        resolver.update(Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)", arrayOf(threadId.toString()))
-        resolver.update(Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)", arrayOf(threadId.toString()))
+        val until = upTo?.let { " AND date <= $it" }.orEmpty()
+        // The MMS table keeps seconds
+        val untilMms = upTo?.let { " AND date <= ${it / 1000}" }.orEmpty()
+        resolver.update(Telephony.Sms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)$until", arrayOf(threadId.toString()))
+        resolver.update(Telephony.Mms.CONTENT_URI, values, "thread_id = ? AND (read = 0 OR seen = 0)$untilMms", arrayOf(threadId.toString()))
     }
 
     /**
      * Writes a received SMS to the inbox (LOGIKA §7) and returns its thread (null: not stored); the provider files it
      * under the sender's thread itself. [date] is when it arrived, [sent] when the network says it went.
      */
-    fun insertReceived(address: String, body: String, date: Long, sent: Long, subId: Int, protocol: Int, replyPath: Boolean, serviceCenter: String?): Long? {
+    fun insertReceived(address: String, body: String, date: Long, sent: Long, subId: Int, protocol: Int, replyPath: Boolean, serviceCenter: String?, read: Boolean = false): Long? {
         val values = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, address)
             put(Telephony.Sms.BODY, body)
             put(Telephony.Sms.DATE, date)
             put(Telephony.Sms.DATE_SENT, sent)
-            put(Telephony.Sms.READ, 0)
-            put(Telephony.Sms.SEEN, 0)
+            put(Telephony.Sms.READ, if (read) 1 else 0)
+            put(Telephony.Sms.SEEN, if (read) 1 else 0)
             put(Telephony.Sms.SUBSCRIPTION_ID, subId)
             put(Telephony.Sms.PROTOCOL, protocol)
             put(Telephony.Sms.REPLY_PATH_PRESENT, if (replyPath) 1 else 0)
@@ -189,6 +193,36 @@ class MessageStore(private val context: Context) {
         val uri = resolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values) ?: return null
         // Stored: its thread, or -1 when it can't be read back (stored all the same, so no "not saved" notification)
         return resolver.query(uri, arrayOf(Telephony.Sms.THREAD_ID), null, null, null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: -1L
+    }
+
+    /**
+     * A "replace" message (TP-PID 0x41–0x47, a voicemail count or a balance, LOGIKA §7): takes the place of the newest received one from the same sender with the same protocol, as AOSP Messaging does – its text and times, unread again; none such: a new one. Returns its thread (null: not stored).
+     */
+    @Synchronized
+    fun replaceReceived(address: String, body: String, date: Long, sent: Long, subId: Int, protocol: Int, replyPath: Boolean, serviceCenter: String?): Long? {
+        // No sender to match: a new one, never someone else's
+        if (address.isBlank()) return insertReceived(address, body, date, sent, subId, protocol, replyPath, serviceCenter)
+        // The same SIM's only (two SIMs: each line's voicemail count is its own)
+        val sim = if (subId >= 0) " AND ${Telephony.Sms.SUBSCRIPTION_ID} = $subId" else ""
+        val old = resolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID),
+            "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.PROTOCOL} = ?$sim",
+            arrayOf(address, protocol.toString()),
+            "${Telephony.Sms.DATE} DESC",
+        )?.use { c -> if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null }
+            ?: return insertReceived(address, body, date, sent, subId, protocol, replyPath, serviceCenter)
+        val values = ContentValues().apply {
+            put(Telephony.Sms.BODY, body)
+            put(Telephony.Sms.DATE, date)
+            put(Telephony.Sms.DATE_SENT, sent)
+            put(Telephony.Sms.READ, 0)
+            put(Telephony.Sms.SEEN, 0)
+            put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+            put(Telephony.Sms.REPLY_PATH_PRESENT, if (replyPath) 1 else 0)
+            serviceCenter?.let { put(Telephony.Sms.SERVICE_CENTER, it) }
+        }
+        return if (resolver.update(smsUri(old.first), values, null, null) == 1) old.second else insertReceived(address, body, date, sent, subId, protocol, replyPath, serviceCenter)
     }
 
     /**

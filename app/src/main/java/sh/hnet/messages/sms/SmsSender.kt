@@ -22,6 +22,7 @@ import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.model.SmsCounting
 import sh.hnet.messages.model.SmsLength
+import sh.hnet.messages.notify.ConversationShortcuts
 import sh.hnet.messages.notify.MessageNotifications
 
 /**
@@ -49,6 +50,8 @@ class SmsSender(private val app: MessagesApplication) {
             return null
         }
         withContext(NonCancellable) { dispatch(id, threadId, address, body, subId, reports, attempt = 1) }
+        // A conversation with traffic is one the system knows (its shortcut, SPEC §5.12)
+        ConversationShortcuts.push(app, app.store, app.people, threadId, app.preferences.display.first().avatarColors)
         return threadId
     }
 

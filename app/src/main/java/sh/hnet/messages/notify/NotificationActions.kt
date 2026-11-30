@@ -1,0 +1,87 @@
+package sh.hnet.messages.notify
+
+import android.app.RemoteInput
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import sh.hnet.messages.MessagesApplication
+import sh.hnet.messages.model.Addresses
+
+/**
+ * A conversation notification's actions (SPEC §5.12): Reply sends the typed text to the conversation's one person as any message (its failure shows as "Not sent"), then the notification shows the reply and the conversation is marked read; Mark as read marks it and the notification goes. Only the app's own notifications send these (the intents are explicit, the receiver not exported).
+ */
+class NotificationActions : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        // From the data, not the extras: a mutable intent's extras can be filled in by whoever holds the notification
+        val data = intent.data ?: return
+        val threadId = data.host?.toLongOrNull()?.takeIf { it > 0 } ?: return
+        val app = context.applicationContext as MessagesApplication
+        val reply = if (intent.action == ACTION_REPLY) RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()?.takeIf { it.isNotBlank() } else null
+        val address = data.getQueryParameter(PARAM_TO)
+        val pending = goAsync()
+        app.appScope.launch(Dispatchers.IO) {
+            val colors = runCatching { app.preferences.display.first().avatarColors }.getOrDefault(false)
+            try {
+                when (intent.action) {
+                    ACTION_REPLY -> reply(app, threadId, address, reply, colors)
+                    ACTION_MARK_READ -> {
+                        val at = System.currentTimeMillis()
+                        app.store.markRead(threadId, upTo = at)
+                        // Posted again rather than cancelled: a message that came meanwhile keeps its notification
+                        MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = false)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Couldn't act on a notification: ${e.javaClass.simpleName}")
+                // A reply that failed on the way: its text kept, and the reply field closed
+                if (reply != null) {
+                    runCatching { MessageNotifications.showReplyNotSent(app, address.orEmpty(), reply) }
+                    runCatching { MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = false) }
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private suspend fun reply(app: MessagesApplication, threadId: Long, address: String?, text: String?, colors: Boolean) {
+        if (text == null) {
+            // Nothing to send: the notification is posted again so its reply field closes
+            MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = false)
+            return
+        }
+        // The address the notification was made for: it still works when the thread went meanwhile (its messages deleted)
+        val to = address?.takeIf { Addresses.canReply(it) } ?: app.store.participants(threadId).singleOrNull()?.takeIf { Addresses.canReply(it) }
+        val sent = to?.let { app.sender.send(it, text) }
+        if (sent == null) {
+            // Not even written: the notification keeps the text, so the reply isn't lost silently
+            MessageNotifications.showReplyNotSent(app, to.orEmpty(), text)
+            MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = false)
+            return
+        }
+        val at = System.currentTimeMillis()
+        // The reply in the notification first (as the system expects after a reply), then read up to now (a message arriving meanwhile stays unread): it stays until dismissed. A thread made anew takes the notification over
+        if (sent != threadId) MessageNotifications.cancelConversation(app, threadId)
+        MessageNotifications.showConversation(app, app.store, app.people, sent, colors, alert = false, reply = text)
+        app.store.markRead(sent, upTo = at)
+    }
+
+    companion object {
+        private const val TAG = "NotificationActions"
+        const val ACTION_REPLY = "sh.hnet.messages.action.REPLY"
+        const val ACTION_MARK_READ = "sh.hnet.messages.action.MARK_READ"
+        const val KEY_REPLY = "reply"
+        private const val PARAM_TO = "to"
+
+        /** An explicit intent for [threadId]'s action; its data carries the thread (and a reply's [address]) and tells the threads' intents apart. */
+        fun intent(context: Context, action: String, threadId: Long, address: String? = null): Intent {
+            val data = Uri.Builder().scheme("notification").authority(threadId.toString()).apply { address?.let { appendQueryParameter(PARAM_TO, it) } }.build()
+            return Intent(action, data, context, NotificationActions::class.java)
+        }
+    }
+}

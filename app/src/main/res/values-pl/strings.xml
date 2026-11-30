@@ -178,4 +178,10 @@
     <string name="msg_no_contacts_access_new">Brak dostępu do kontaktów. Wpisz numer albo zezwól na dostęp do kontaktów.</string>
     <string name="msg_no_results">Brak wyników (%1$s).</string>
     <string name="label_numbers_count">Numery: %1$d</string>
+    <string name="action_reply">Odpowiedz</string>
+    <string name="action_mark_read">Oznacz jako przeczytane</string>
+    <string name="channel_flash">Wiadomości flash</string>
+    <string name="title_flash_from">Wiadomość od %1$s</string>
+    <string name="msg_flash_note">Wiadomość flash. Zniknie po zamknięciu, jeśli nie zostanie zapisana.</string>
+    <string name="button_save">Zapisz</string>
 </resources>

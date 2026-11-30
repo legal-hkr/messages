@@ -177,4 +177,10 @@
     <string name="msg_no_contacts_access_new">No access to contacts. Enter a number, or allow access to contacts.</string>
     <string name="msg_no_results">No results (%1$s).</string>
     <string name="label_numbers_count">Numbers: %1$d</string>
+    <string name="action_reply">Reply</string>
+    <string name="action_mark_read">Mark as read</string>
+    <string name="channel_flash">Flash messages</string>
+    <string name="title_flash_from">Message from %1$s</string>
+    <string name="msg_flash_note">Flash message. It will disappear when closed unless it’s saved.</string>
+    <string name="button_save">Save</string>
 </resources>
