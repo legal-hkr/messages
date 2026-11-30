@@ -41,12 +41,11 @@ import sh.hnet.messages.ui.components.formatAddress
 import sh.hnet.messages.ui.theme.MessagesTheme
 
 /**
- * Flash (class 0) messages (SPEC §5.3.9, board 09): a translucent window over anything, also over the lock screen, showing the family's information dialog – "Message from: (sender)", the text, the note that it goes when closed without saving; Close, and Save, which writes it into the sender's conversation. One at a time, oldest first, until none waits; each one's notification goes when it is answered.
+ * Flash (class 0) messages (SPEC §5.3.9, board 09): a translucent window over anything but the lock screen (owner, 30 Nov 2026: the text is private; on a locked phone the window waits behind the lock screen and shows after unlocking, as AOSP Messaging's ClassZeroActivity – the SPEC's "also over the lock screen" dropped), showing the family's information dialog – "Message from: (sender)", the text, the note that it goes when closed without saving; Close, and Save, which writes it into the sender's conversation. One at a time, oldest first, until none waits; each one's notification goes when it is answered.
  */
 class FlashActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setShowWhenLocked(true)
         setContent {
             MessagesTheme {
                 FlashDialogs(onDone = ::finish)

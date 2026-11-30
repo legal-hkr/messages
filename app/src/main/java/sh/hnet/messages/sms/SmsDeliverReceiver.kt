@@ -85,7 +85,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
     }
 
     /**
-     * A flash message (SPEC §5.3.9): kept for its window; the notification on the "Flash messages" channel always (it goes when the message is answered, so leaving the window loses nothing). With the screen on – also on the lock screen – the window opens over anything; with the screen off only the notification, and the window opens from it.
+     * A flash message (SPEC §5.3.9): kept for its window; the notification on the "Flash messages" channel always (it goes when the message is answered, so leaving the window loses nothing). With the screen on the window opens over anything – a locked phone keeps it behind the lock screen until unlocked; with the screen off only the notification, and the window opens from it. On the lock screen the notification hides its text as the system's setting says.
      */
     private fun flash(app: MessagesApplication, flash: Flash) {
         val id = try {
