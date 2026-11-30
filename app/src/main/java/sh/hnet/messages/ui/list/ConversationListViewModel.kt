@@ -11,6 +11,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
@@ -22,7 +23,12 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.data.ConversationSim
+import sh.hnet.messages.data.Conversations
 import sh.hnet.messages.model.Conversation
+import sh.hnet.messages.model.RememberedSim
+import sh.hnet.messages.model.Sim
+import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.model.Snippet
 import sh.hnet.messages.model.Snippets
 import sh.hnet.messages.model.Who
@@ -34,7 +40,7 @@ import sh.hnet.messages.phone.Access
  * @param people The participants' contacts by address
  * @param member The name of the group member [snippet] names, when it does
  */
-data class ConversationRow(val conversation: Conversation, val people: Map<String, Person>, val snippet: Snippet, val member: String?)
+data class ConversationRow(val conversation: Conversation, val people: Map<String, Person>, val snippet: Snippet, val member: String?, val sim: String? = null)
 
 sealed interface ListState {
     data object Loading : ListState
@@ -63,19 +69,28 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
         merge(app.store.changes, app.people.changes).debounce(300).onStart { emit(Unit) }
             .combine(app.preferences.display) { _, _ -> }
             .combine(app.drafts.observeAll()) { _, drafts -> drafts.associate { it.threadId to it.text } }
-            .mapLatest { drafts -> read(drafts) }
+            // Two SIMs: each conversation's SIM by name (SPEC §5.2.1), its remembered one else its newest message's
+            .combine(app.simList) { drafts, sims -> drafts to sims }
+            .combine(app.database.sims().observeAll().catch { emit(emptyList()) }) { (drafts, sims), remembered -> Triple(drafts, sims, remembered.associateBy { it.addresses }) }
+            .mapLatest { (drafts, sims, remembered) -> read(drafts, sims, remembered) }
     }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListState.Loading)
 
-    private fun read(drafts: Map<Long, String>): ListState = try {
+    private fun read(drafts: Map<Long, String>, sims: List<Sim>, remembered: Map<String, ConversationSim>): ListState = try {
         val rows = app.store.conversations().map { conversation ->
             val people = conversation.addresses.mapNotNull { address -> app.people.of(address)?.let { address to it } }.toMap()
             val snippet = Snippets.of(conversation.latest, conversation.group, drafts[conversation.threadId])
             val member = (snippet as? Snippet.Content)?.who?.let { it as? Who.Member }?.address?.let { address ->
                 (people[address] ?: app.people.of(address))?.let { it.given ?: it.name.substringBefore(' ') }
             }
-            ConversationRow(conversation, people, snippet, member)
+            val sim = if (sims.size < 2) {
+                null
+            } else {
+                remembered[Conversations.key(conversation.addresses)]?.let { SimChoice.resolve(RememberedSim(it.subId, it.slot, it.name), sims) }?.name
+                    ?: sims.firstOrNull { it.subId == conversation.latest.subId }?.name
+            }
+            ConversationRow(conversation, people, snippet, member, sim)
         }
         ListState.Ready(rows).also { last = it }
     } catch (e: SecurityException) {

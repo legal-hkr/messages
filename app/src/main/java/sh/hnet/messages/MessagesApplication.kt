@@ -6,8 +6,12 @@ import android.content.res.Resources
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import sh.hnet.messages.contacts.People
 import sh.hnet.messages.data.DeleteQueue
@@ -19,12 +23,15 @@ import sh.hnet.messages.data.SendingDao
 import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.SendOutcome
+import sh.hnet.messages.model.Sim
 import sh.hnet.messages.notify.ConversationShortcuts
 import sh.hnet.messages.notify.MessageNotifications
+import sh.hnet.messages.phone.Sims
 import sh.hnet.messages.provider.MessageStore
 import sh.hnet.messages.sms.FlashMessages
 import sh.hnet.messages.sms.QueueJob
 import sh.hnet.messages.sms.ServiceWatch
+import sh.hnet.messages.sms.SimPicker
 import sh.hnet.messages.sms.SmsSender
 
 class MessagesApplication : Application() {
@@ -50,6 +57,14 @@ class MessagesApplication : Application() {
 
     val sender: SmsSender by lazy { SmsSender(this) }
 
+    /** The phone's SIMs, one watch for the whole app (every screen and its model share it; reading them is a call to another process per SIM). */
+    val simList: Flow<List<Sim>> by lazy {
+        Sims.changes(this).flowOn(Dispatchers.IO).shareIn(appScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+    }
+
+    /** The SIM each conversation sends with. */
+    val sims: SimPicker by lazy { SimPicker(this) }
+
     val deletes: DeleteQueue by lazy { DeleteQueue(appScope, store, database) { ConversationShortcuts.prune(this, store) } }
 
     /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
@@ -64,6 +79,8 @@ class MessagesApplication : Application() {
     override fun onCreate() {
         PhoneNumbers.homeRegion = systemRegion()
         super.onCreate()
+        // The debug build's pretend SIMs, if its test receiver set any (a release build has none)
+        Sims.restorePretend(this)
         MessageNotifications.createChannels(this)
         // Messages left waiting for service by an earlier run (the job doesn't outlive a reboot): tried again soon; messages whose radio answer never came (a restart, a crash) become failed, to be sent again
         appScope.launch(Dispatchers.IO) {

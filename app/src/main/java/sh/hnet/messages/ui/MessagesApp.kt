@@ -212,11 +212,11 @@ fun MessagesApp(request: OpenRequest?) {
                     }
                     entry<Screen.Conversation> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
-                        ConversationScreen(model, onBack = back, onOpenDetails = { stack.add(Screen.Details(key.threadId)) }, onMessageNumber = messageNumber, onDelete = deleteWithUndo)
+                        ConversationScreen(model, onBack = back, onOpenDetails = { stack.add(Screen.Details(key.threadId)) }, onMessageNumber = messageNumber, onDelete = deleteWithUndo, onOpenSendingSettings = { stack.add(Screen.SettingsSending) })
                     }
                     entry<Screen.Details> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
-                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber)
+                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber, onOpenSendingSettings = { stack.add(Screen.SettingsSending) })
                     }
                     entry<Screen.Settings> {
                         SettingsRootScreen(

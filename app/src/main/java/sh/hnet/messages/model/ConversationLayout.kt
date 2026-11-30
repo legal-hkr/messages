@@ -12,12 +12,17 @@ enum class GroupPosition {
     val endsGroup: Boolean get() = this == SINGLE || this == LAST
 }
 
-/** One row of the conversation: a day separator or a message. */
+/** One row of the conversation: a day separator, a SIM separator or a message. */
 sealed interface ConversationItem {
     val key: String
 
     data class Day(val day: LocalDate) : ConversationItem {
         override val key: String get() = "day:$day"
+    }
+
+    /** The SIM changed from the message before (SPEC-sim-and-composer §6): [subId] is the newer message's; it stands before the message [before], right under a day separator when [afterDay]. */
+    data class SimChange(val subId: Int, val before: String, val afterDay: Boolean = false) : ConversationItem {
+        override val key: String get() = "sim:$before"
     }
 
     /**
@@ -36,19 +41,34 @@ object ConversationLayout {
     /**
      * The rows for [messages] in time order, oldest first: a separator before each day's first message,
      * then the bubbles with their group positions. [group] tells whether the conversation has several
-     * participants (received bubbles then show who sent them).
+     * participants (received bubbles then show who sent them). With [twoSims] (the phone has two SIMs) and messages on more than one SIM, a SIM separator stands where the SIM changes, after the day's (SPEC-sim-and-composer §6); a SIM change starts a new group.
      */
-    fun items(messages: List<Message>, zone: ZoneId, group: Boolean): List<ConversationItem> {
+    fun items(messages: List<Message>, zone: ZoneId, group: Boolean, twoSims: Boolean = false): List<ConversationItem> {
         val out = ArrayList<ConversationItem>(messages.size + 8)
         var previousDay: LocalDate? = null
+        val sims = twoSims && messages.mapNotNullTo(HashSet()) { it.subId.takeIf { id -> id >= 0 } }.size > 1
+        // Where a SIM separator stands (before which messages): decided first, so no group runs across one
+        val changes = HashSet<Int>()
+        if (sims) {
+            var previousSim = -1
+            messages.forEachIndexed { index, message ->
+                // A message without a known SIM neither shows a change nor hides the next one
+                if (message.subId >= 0) {
+                    if (previousSim >= 0 && message.subId != previousSim) changes += index
+                    previousSim = message.subId
+                }
+            }
+        }
         messages.forEachIndexed { index, message ->
             val day = dayOf(message.date, zone)
-            if (day != previousDay) {
+            val newDay = day != previousDay
+            if (newDay) {
                 out.add(ConversationItem.Day(day))
                 previousDay = day
             }
-            val joinsPrevious = index > 0 && joins(messages[index - 1], message, zone, group)
-            val joinedByNext = index < messages.lastIndex && joins(message, messages[index + 1], zone, group)
+            if (index in changes) out.add(ConversationItem.SimChange(message.subId, message.key, afterDay = newDay))
+            val joinsPrevious = index > 0 && index !in changes && joins(messages[index - 1], message, zone, group, sims)
+            val joinedByNext = index < messages.lastIndex && index + 1 !in changes && joins(message, messages[index + 1], zone, group, sims)
             val position = when {
                 joinsPrevious && joinedByNext -> GroupPosition.MIDDLE
                 joinsPrevious -> GroupPosition.LAST
@@ -61,10 +81,11 @@ object ConversationLayout {
     }
 
     /**
-     * Whether [next] continues [previous]'s group: the same sender, both settled, the same day, less than [GROUP_WINDOW_MS] apart. In a one-to-one conversation every received message is the one participant's (an MMS carries no sender there).
+     * Whether [next] continues [previous]'s group: the same sender, both settled, the same day, less than [GROUP_WINDOW_MS] apart, and with [sims] the same SIM. In a one-to-one conversation every received message is the one participant's (an MMS carries no sender there).
      */
-    fun joins(previous: Message, next: Message, zone: ZoneId, group: Boolean): Boolean =
+    fun joins(previous: Message, next: Message, zone: ZoneId, group: Boolean, sims: Boolean = false): Boolean =
         previous.settled && next.settled &&
+            (!sims || previous.subId < 0 || next.subId < 0 || previous.subId == next.subId) &&
             previous.own == next.own &&
             (previous.own || !group || previous.sender?.let(Addresses::key) == next.sender?.let(Addresses::key)) &&
             next.date - previous.date in 0 until GROUP_WINDOW_MS &&

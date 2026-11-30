@@ -69,12 +69,22 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import sh.hnet.messages.R
 import sh.hnet.messages.model.Counter
+import sh.hnet.messages.model.Sim
+import sh.hnet.messages.phone.PhoneProblem
 
 /**
- * The composer (SPEC §4.2, §5.4), as SMS needs it: 12 dp from the sides and the bottom, as the bubbles and as Dialer's RTT field (owner, 29 Nov 2026; SPEC: 8 dp): one row, the field in a 24 dp pill on `surfaceContainerHigh`, growing to six lines, 8 dp, and Send with the part counter drawn around it ([PartRing], SPEC-part-counter). Attachments, the voice note, the SIM and the "MMS" mark come with their stages.
+ * The composer (SPEC §4.2, §5.4), as SMS needs it: 12 dp from the sides and the bottom, as the bubbles and as Dialer's RTT field (owner, 29 Nov 2026; SPEC: 8 dp): one row, the field in a 24 dp pill on `surfaceContainerHigh`, growing to six lines, 8 dp, and Send with the part counter drawn around it ([PartRing], SPEC-part-counter). Nothing above the row: the SIM is in the top bar (SPEC-sim-and-composer). Attachments, the voice note and the "MMS" mark come with their stages.
  */
 @Composable
-fun Composer(field: TextFieldState, state: ComposerState, onSend: () -> Unit, modifier: Modifier = Modifier) {
+fun Composer(
+    field: TextFieldState,
+    state: ComposerState,
+    sim: SimState,
+    onSend: () -> Unit,
+    onChooseSim: (Sim) -> Unit,
+    onDismissSimAsk: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // The 8 dp between the field and Send is always there: the ring is drawn in it, so nothing moves when it shows
@@ -106,18 +116,27 @@ fun Composer(field: TextFieldState, state: ComposerState, onSend: () -> Unit, mo
             val shrink by animateFloatAsState(if (state.counter != null) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "sendShrink")
             val inset = with(LocalDensity.current) { (RING_ROOM * shrink).toPx() }
             val shape = remember(inset) { GenericShape { size, _ -> addOval(Rect(inset, inset, size.width - inset, size.height - inset)) } }
-            PartRing(state.counter) {
-                FilledIconButton(
-                    onClick = onSend,
-                    enabled = state.canSend,
-                    shape = shape,
-                    modifier = Modifier.size(48.dp).semantics {
-                        contentDescription = send
-                        if (partsSaid.isNotEmpty()) stateDescription = partsSaid
-                    },
-                ) {
-                    Icon(painterResource(R.drawable.ic_send), contentDescription = null)
+            // Nothing above the row (SPEC-sim-and-composer §8): the SIM is in the top bar; Send asks for one only when nothing tells (§5)
+            Box {
+                PartRing(state.counter) {
+                    // No SIM to send with: Send off, and why (SPEC §5.18)
+                    val blocked = if (sim.blocked) stringResource(if (sim.problem == PhoneProblem.SIM_LOCKED) R.string.title_sim_locked else R.string.title_no_sim) else ""
+                    FilledIconButton(
+                        onClick = onSend,
+                        enabled = state.canSend && !sim.blocked,
+                        shape = shape,
+                        modifier = Modifier.size(48.dp).semantics {
+                            contentDescription = send
+                            when {
+                                blocked.isNotEmpty() -> stateDescription = blocked
+                                partsSaid.isNotEmpty() -> stateDescription = partsSaid
+                            }
+                        },
+                    ) {
+                        Icon(painterResource(R.drawable.ic_send), contentDescription = null)
+                    }
                 }
+                SendWithMenu(expanded = sim.asking, sim = sim, onChoose = onChooseSim, onDismiss = onDismissSimAsk)
             }
         }
     }
@@ -263,3 +282,4 @@ private val RING_ROOM = 3.dp
 
 /** How far the ring reaches under Send's container, hiding the seam between them. */
 private val SEAM = 1.dp
+

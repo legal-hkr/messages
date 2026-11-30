@@ -3,6 +3,10 @@
 package sh.hnet.messages.ui.conversation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -51,9 +56,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -70,12 +77,14 @@ import sh.hnet.messages.model.Box as MessageBox
 import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.Message
 import sh.hnet.messages.model.PhoneNumbers
+import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.Transport
 import sh.hnet.messages.phone.Region
 import sh.hnet.messages.ui.components.ConfirmDestructiveDialog
 import sh.hnet.messages.ui.components.ConversationAvatar
 import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbars
+import sh.hnet.messages.ui.components.ProblemCard
 import sh.hnet.messages.ui.components.TooltipIconButton
 import sh.hnet.messages.ui.components.boldNamesResource
 import sh.hnet.messages.ui.components.conversationTitle
@@ -88,9 +97,10 @@ import sh.hnet.messages.ui.components.firstName
  * @param onDelete Deletes messages (keys) with Undo; the shell's snackbar says [String]
  */
 @Composable
-fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit) {
+fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val composer by model.composer.collectAsStateWithLifecycle()
+    val simState by model.sim.collectAsStateWithLifecycle()
     val stillNoService by model.stillNoService.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
@@ -171,9 +181,15 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         modifier = Modifier.clickable(enabled = state.loaded, onClick = onOpenDetails),
                     ) {
                         ConversationAvatar(state.addresses, state.people, 40.dp)
-                        Column {
+                        val barSim = simState.takeIf { state.canWrite && it.shown }
+                        // The SIM part's touch reaches 8 dp above and below its line; the line comes as much closer to the name, so nothing moves
+                        Column(verticalArrangement = if (barSim != null) Arrangement.spacedBy(-SIM_TOUCH_REACH) else Arrangement.Top) {
                             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                            subtitle?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            // The SIM follows what the line says, after a comma (SPEC-sim-and-composer §3); a sender name has no SIM part. A SIM put in or taken out crossfades the line
+                            val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                            AnimatedContent(barSim != null, transitionSpec = { (fadeIn(effects) togetherWith fadeOut(effects)).using(null) }, label = "secondLine") { withSim ->
+                                SecondLine(subtitle, if (withSim) barSim else null, onChooseSim = model::chooseSim, onOpenDefaultSim = onOpenSendingSettings)
+                            }
                         }
                     }
                 },
@@ -185,6 +201,15 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     }
                 },
                 scrollBehavior = scroll,
+            )
+        }
+        // The conversation's SIM is off or gone (SPEC-sim-and-composer §9, board 19): the family's card, once, at the top
+        simState.gone?.takeIf { state.canWrite }?.let { gone ->
+            ProblemCard(
+                R.drawable.ic_sim_card,
+                stringResource(R.string.title_sim_off, gone),
+                simState.current?.let { stringResource(R.string.msg_sim_now, it.name) } ?: stringResource(R.string.msg_sim_choose),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -261,7 +286,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                 )
             }
             single != null && Addresses.kind(single) == AddressKind.NAME -> CantReplyNote(title)
-            state.canWrite -> Composer(model.field, composer, onSend = model::send)
+            state.canWrite -> Composer(model.field, composer, simState, onSend = { model.send() }, onChooseSim = model::chooseSim, onDismissSimAsk = model::dismissSimAsk)
         }
     }
 
@@ -270,6 +295,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             message,
             state.addresses,
             state.people,
+            simState.sims,
             meta = model::meta,
             onRetry = {
                 model.retry(message.id)
@@ -339,10 +365,12 @@ private fun Messages(
         }
     }
     LazyColumn(state = list, reverseLayout = true, modifier = Modifier.fillMaxSize()) {
+        // 16 dp between the last meta line and the composer (SPEC-sim-and-composer §8): 12 here and the composer's own 4 (the badge's room)
         item(key = "end", contentType = "end") { Spacer(Modifier.size(12.dp)) }
-        items(rows, key = { it.key }, contentType = { if (it is ConversationItem.Day) "day" else "bubble" }) { item ->
+        items(rows, key = { it.key }, contentType = { when (it) { is ConversationItem.Day -> "day"; is ConversationItem.SimChange -> "sim"; is ConversationItem.Bubble -> "bubble" } }) { item ->
             when (item) {
                 is ConversationItem.Day -> DaySeparator(item)
+                is ConversationItem.SimChange -> SimSeparator(state.simNames[item.subId] ?: stringResource(R.string.label_sim), item.afterDay)
                 is ConversationItem.Bubble -> {
                     val sender = item.message.sender?.let { state.people[it] }
                     val senderName = item.message.sender?.let { address -> sender?.let(::firstName) ?: Addresses.tail(address) }
@@ -377,6 +405,86 @@ private fun DaySeparator(item: ConversationItem.Day) {
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
     )
 }
+
+/** Where the SIM changes between two messages (SPEC-sim-and-composer §6): the newer one's SIM, centred, as quiet as a day separator. */
+@Composable
+private fun SimSeparator(name: String, afterDay: Boolean) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = if (afterDay) 0.dp else 16.dp, bottom = 4.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_sim_card), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+        Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The top bar's second line (SPEC-sim-and-composer §3): what the line says (a country, a group's size, "Can't reply") and, with two SIMs, the SIM part after a comma – `sim_card`, the SIM's name, a drop-down mark – its own click target opening the SIM menu under it; it never shrinks, the first part is cut first. No SIM chosen yet: "Choose SIM ▾" in `primary` as the whole line. The SIM's name crossfades when it changes.
+ */
+@Composable
+private fun SecondLine(first: String?, sim: SimState?, onChooseSim: (Sim) -> Unit, onOpenDefaultSim: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    if (sim == null) {
+        first?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    val current = sim.current
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val said = current?.let { stringResource(R.string.content_description_sim, it.name) } ?: stringResource(R.string.label_choose_sim)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (current != null && first != null) {
+            Text(first, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        }
+        Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClickLabel = said) { open = true }
+                    .padding(vertical = SIM_TOUCH_REACH)
+                    .semantics(mergeDescendants = true) { contentDescription = said },
+            ) {
+                if (current != null && first != null) Text(", ", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                val tint = if (current == null) colors.primary else colors.onSurfaceVariant
+                Icon(painterResource(R.drawable.ic_sim_card), contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                AnimatedContent(
+                    targetState = current?.let { shortSimName(it, sim.sims) } ?: stringResource(R.string.label_choose_sim),
+                    // Its width follows at once: nothing animates a size (SPEC-sim-and-composer §2)
+                    transitionSpec = { (fadeIn(effects) togetherWith fadeOut(effects)).using(null) },
+                    label = "sim",
+                ) { name ->
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tint,
+                        fontWeight = if (current == null) FontWeight.Medium else null,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 2.dp),
+                    )
+                }
+                Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            }
+            SimMenu(
+                expanded = open,
+                sim = sim,
+                onChoose = {
+                    open = false
+                    onChooseSim(it)
+                },
+                onOpenDefault = {
+                    open = false
+                    onOpenDefaultSim()
+                },
+                onDismiss = { open = false },
+            )
+        }
+    }
+}
+
+/** How far the top bar's SIM part takes touches above and below its line (the bar's 64 dp hold it). */
+private val SIM_TOUCH_REACH = 8.dp
 
 /** A sender name can't be answered (SPEC §5.3.8): the note stands where the composer would. */
 @Composable

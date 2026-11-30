@@ -10,7 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import sh.hnet.messages.MessagesApplication
+import sh.hnet.messages.R
 import sh.hnet.messages.model.Addresses
+import sh.hnet.messages.model.SimChoice
+import sh.hnet.messages.phone.Sims
 
 /**
  * A conversation notification's actions (SPEC §5.12): Reply sends the typed text to the conversation's one person as any message (its failure shows as "Not sent"), then the notification shows the reply and the conversation is marked read; Mark as read marks it and the notification goes. Only the app's own notifications send these (the intents are explicit, the receiver not exported).
@@ -57,7 +60,16 @@ class NotificationActions : BroadcastReceiver() {
         }
         // The address the notification was made for: it still works when the thread went meanwhile (its messages deleted)
         val to = address?.takeIf { Addresses.canReply(it) } ?: app.store.participants(threadId).singleOrNull()?.takeIf { Addresses.canReply(it) }
-        val sent = to?.let { app.sender.send(it, text) }
+        // The conversation's SIM is off: the reply goes with the other one, and the notification says which (SPEC-sim-and-composer §9)
+        val participants = app.store.participants(threadId).ifEmpty { listOfNotNull(to) }
+        val sims = Sims.active(app)
+        // gone() already needs a SIM in the phone: with one of two switched off only one is active
+        val other = if (SimChoice.gone(app.sims.remembered(participants), sims) != null) {
+            sims.firstOrNull { it.subId == app.sims.subIdWithoutAsking(participants, threadId) }
+        } else {
+            null
+        }
+        val sent = to?.let { app.sender.send(it, text, other?.subId) }
         if (sent == null) {
             // Not even written: the notification keeps the text, so the reply isn't lost silently
             MessageNotifications.showReplyNotSent(app, to.orEmpty(), text)
@@ -67,7 +79,7 @@ class NotificationActions : BroadcastReceiver() {
         val at = System.currentTimeMillis()
         // The reply in the notification first (as the system expects after a reply), then read up to now (a message arriving meanwhile stays unread): it stays until dismissed. A thread made anew takes the notification over
         if (sent != threadId) MessageNotifications.cancelConversation(app, threadId)
-        MessageNotifications.showConversation(app, app.store, app.people, sent, colors, alert = false, reply = text)
+        MessageNotifications.showConversation(app, app.store, app.people, sent, colors, alert = false, reply = text, replyBy = other?.let { app.getString(R.string.label_reply_with_sim, it.name) })
         app.store.markRead(sent, upTo = at)
     }
 

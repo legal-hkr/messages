@@ -5,11 +5,14 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import sh.hnet.messages.model.RememberedSim
 
 // A damaged file starts over with the defaults rather than taking the app (and an incoming message's notification) down on every start
 private val Context.settings by preferencesDataStore("settings", corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() })
@@ -29,8 +32,9 @@ data class DisplaySettings(val lastFirst: Boolean = false, val avatarColors: Boo
  * @param deliveryReports Ask for SMS delivery reports (where the carrier gives them)
  * @param withoutPolish Send the Polish letters as plain ones (W7, off by default)
  * @param partCounter The ring around Send with the parts (the owner, 30 Nov 2026: off by default – SMS are unlimited in nearly every plan)
+ * @param defaultSim The SIM new conversations send with (two SIMs; SPEC §5.17.1); null: the system's default
  */
-data class SendingSettings(val deliveryReports: Boolean = true, val withoutPolish: Boolean = false, val partCounter: Boolean = false)
+data class SendingSettings(val deliveryReports: Boolean = true, val withoutPolish: Boolean = false, val partCounter: Boolean = false, val defaultSim: RememberedSim? = null)
 
 /** Choices the user made in the UI that outlive the process (app-private, not backed up by the system). */
 class Preferences(private val context: Context) {
@@ -39,7 +43,8 @@ class Preferences(private val context: Context) {
     }.distinctUntilChanged()
 
     val sending: Flow<SendingSettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
-        SendingSettings(deliveryReports = it[DELIVERY_REPORTS] ?: true, withoutPolish = it[WITHOUT_POLISH] ?: false, partCounter = it[PART_COUNTER] ?: false)
+        val sim = it[DEFAULT_SIM_ID]?.let { id -> RememberedSim(id, it[DEFAULT_SIM_SLOT] ?: 0, it[DEFAULT_SIM_NAME].orEmpty()) }
+        SendingSettings(deliveryReports = it[DELIVERY_REPORTS] ?: true, withoutPolish = it[WITHOUT_POLISH] ?: false, partCounter = it[PART_COUNTER] ?: false, defaultSim = sim)
     }.distinctUntilChanged()
 
     suspend fun setDeliveryReports(on: Boolean) = context.settings.edit { it[DELIVERY_REPORTS] = on }
@@ -47,6 +52,19 @@ class Preferences(private val context: Context) {
     suspend fun setWithoutPolish(on: Boolean) = context.settings.edit { it[WITHOUT_POLISH] = on }
 
     suspend fun setPartCounter(on: Boolean) = context.settings.edit { it[PART_COUNTER] = on }
+
+    /** Settings › Sending › Default SIM: [sim], or null for the system's default. */
+    suspend fun setDefaultSim(sim: RememberedSim?) = context.settings.edit {
+        if (sim == null) {
+            it.remove(DEFAULT_SIM_ID)
+            it.remove(DEFAULT_SIM_SLOT)
+            it.remove(DEFAULT_SIM_NAME)
+        } else {
+            it[DEFAULT_SIM_ID] = sim.subId
+            it[DEFAULT_SIM_SLOT] = sim.slot
+            it[DEFAULT_SIM_NAME] = sim.name
+        }
+    }
 
     suspend fun setLastFirst(on: Boolean) = context.settings.edit { it[LAST_FIRST] = on }
 
@@ -61,5 +79,8 @@ class Preferences(private val context: Context) {
         val DELIVERY_REPORTS = booleanPreferencesKey("delivery_reports")
         val WITHOUT_POLISH = booleanPreferencesKey("without_polish")
         val PART_COUNTER = booleanPreferencesKey("part_counter")
+        val DEFAULT_SIM_ID = intPreferencesKey("default_sim_id")
+        val DEFAULT_SIM_SLOT = intPreferencesKey("default_sim_slot")
+        val DEFAULT_SIM_NAME = stringPreferencesKey("default_sim_name")
     }
 }

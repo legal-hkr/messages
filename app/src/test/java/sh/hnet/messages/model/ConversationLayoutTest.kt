@@ -74,4 +74,43 @@ class ConversationLayoutTest {
         assertFalse(items[1].showSender)
         assertFalse(items[2].showSender)
     }
+
+    @Test
+    fun aSimChangeIsMarkedWithTwoSimsAndStartsAGroup() {
+        val a = received(at(30, 9, 0)).copy(subId = 1)
+        val b = received(at(30, 9, 1)).copy(subId = 2)
+        val c = sent(at(30, 9, 2)).copy(subId = 2)
+        val items = ConversationLayout.items(listOf(a, b, c), zone, group = false, twoSims = true)
+        assertEquals(listOf("day", "bubble", "sim", "bubble", "bubble"), items.map { when (it) { is ConversationItem.Day -> "day"; is ConversationItem.SimChange -> "sim"; is ConversationItem.Bubble -> "bubble" } })
+        assertEquals(2, (items[2] as ConversationItem.SimChange).subId)
+        assertEquals(listOf(GroupPosition.SINGLE, GroupPosition.SINGLE, GroupPosition.SINGLE), bubbles(items))
+    }
+
+    @Test
+    fun noSimSeparatorWithOneSimOrOneSimUsed() {
+        val a = received(at(30, 9, 0)).copy(subId = 1)
+        val b = received(at(30, 9, 1)).copy(subId = 2)
+        assertEquals(0, ConversationLayout.items(listOf(a, b), zone, group = false, twoSims = false).count { it is ConversationItem.SimChange })
+        val c = received(at(30, 9, 2)).copy(subId = 1)
+        assertEquals(0, ConversationLayout.items(listOf(a, c), zone, group = false, twoSims = true).count { it is ConversationItem.SimChange })
+    }
+
+    @Test
+    fun noGroupRunsAcrossASimSeparatorPastAnUnknownSim() {
+        val a = received(at(30, 9, 0)).copy(subId = 1)
+        val b = received(at(30, 9, 1)).copy(subId = -1)
+        val c = received(at(30, 9, 2)).copy(subId = 2)
+        val items = ConversationLayout.items(listOf(a, b, c), zone, group = false, twoSims = true)
+        assertEquals(ConversationItem.SimChange(2, c.key), items[3])
+        assertEquals(listOf(GroupPosition.FIRST, GroupPosition.LAST, GroupPosition.SINGLE), bubbles(items))
+    }
+
+    @Test
+    fun theDayComesBeforeTheSim() {
+        val a = received(at(29, 23, 59)).copy(subId = 1)
+        val b = received(at(30, 0, 1)).copy(subId = 2)
+        val items = ConversationLayout.items(listOf(a, b), zone, group = false, twoSims = true)
+        assertEquals(ConversationItem.Day(java.time.LocalDate.of(2026, 11, 30)), items[2])
+        assertEquals(ConversationItem.SimChange(2, b.key, afterDay = true), items[3])
+    }
 }

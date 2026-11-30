@@ -110,6 +110,8 @@ fun ResetScreen(onBack: () -> Unit) {
                 confirming = false
                 scope.launch {
                     app.preferences.restoreDefaults()
+                    // The SIM chosen per conversation is a setting too (SPEC §5.17.9); messages and drafts stay
+                    runCatching { app.database.sims().deleteAll() }
                     Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
                     // Last: a language change recreates the activity
                     if (currentLanguageTag(context).isNotEmpty()) setLanguage(context, "")

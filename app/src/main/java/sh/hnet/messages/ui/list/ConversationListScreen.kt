@@ -2,6 +2,10 @@
 
 package sh.hnet.messages.ui.list
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -71,10 +75,15 @@ import sh.hnet.messages.R
 import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.Snippet
 import sh.hnet.messages.model.Who
+import sh.hnet.messages.phone.PhoneProblem
+import sh.hnet.messages.phone.PhoneProblems
+import sh.hnet.messages.phone.PhoneStateWatcher
 import sh.hnet.messages.ui.components.ConversationAvatar
 import sh.hnet.messages.ui.components.EmptyState
 import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbarLift
+import sh.hnet.messages.ui.components.ProblemCard
+import sh.hnet.messages.ui.components.SimChip
 import sh.hnet.messages.ui.components.TooltipIconButton
 import sh.hnet.messages.ui.components.conversationTitle
 import sh.hnet.messages.ui.components.formatCount
@@ -114,6 +123,8 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation
             is ListState.Ready -> {
                 LazyColumn(Modifier.fillMaxSize()) {
                     item(key = "cards", contentType = "cards") { AccessCards(access, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                    // What keeps the phone from sending, one card at a time (SPEC §5.18)
+                    item(key = "phone", contentType = "cards") { PhoneCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                     if (current.rows.isEmpty()) {
                         item(key = "empty", contentType = "empty") { EmptyState(R.drawable.ic_chat, stringResource(R.string.msg_empty_conversations), Modifier.heightIn(min = 480.dp)) }
                     }
@@ -208,9 +219,11 @@ private fun ConversationRowItem(row: ConversationRow, onClick: () -> Unit) {
                 maxLines = 1,
             )
             if (unread) UnreadBadge(conversation.unread)
+            row.sim?.let { SimChip(it) }
         }
     }
 }
+
 
 /** The unread count (SPEC §5.2.1): `primary`, 20 dp high, "99+" above 99. */
 @Composable
@@ -284,4 +297,39 @@ fun AttachmentKind.icon(): Int = when (this) {
     AttachmentKind.AUDIO -> R.drawable.ic_mic
     AttachmentKind.CONTACT -> R.drawable.ic_contact_page
     AttachmentKind.FILE -> R.drawable.ic_attach_file
+}
+
+/**
+ * The phone's problem for messages (SPEC §5.18, board 16), Dialer's cards: no SIM or a locked one (nothing can be sent or received), airplane mode (with a way to switch it off, as Dialer) and no service – messages wait for service and go when it returns.
+ */
+@Composable
+private fun PhoneCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val signals by remember(context) { PhoneStateWatcher(context.applicationContext).signals() }.collectAsStateWithLifecycle(null)
+    when (signals?.let(PhoneProblems::of)) {
+        PhoneProblem.NO_SIM -> ProblemCard(R.drawable.ic_no_sim, stringResource(R.string.title_no_sim), stringResource(R.string.msg_no_sim), modifier)
+        PhoneProblem.SIM_LOCKED -> ProblemCard(R.drawable.ic_lock, stringResource(R.string.title_sim_locked), stringResource(R.string.msg_sim_locked), modifier)
+        PhoneProblem.AIRPLANE -> ProblemCard(
+            R.drawable.ic_airplanemode_active,
+            stringResource(R.string.title_airplane_mode),
+            stringResource(R.string.msg_wait_for_service),
+            modifier,
+            action = stringResource(R.string.button_open_settings),
+            onAction = { openAirplaneSettings(context) },
+        )
+        PhoneProblem.NO_SERVICE -> ProblemCard(R.drawable.ic_signal_cellular_off, stringResource(R.string.title_no_service), stringResource(R.string.msg_wait_for_service), modifier)
+        null -> Unit
+    }
+}
+
+/** The system's connectivity panel, else its airplane mode page (Dialer's). */
+private fun openAirplaneSettings(context: Context) {
+    for (action in listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.ACTION_AIRPLANE_MODE_SETTINGS)) {
+        try {
+            context.startActivity(Intent(action))
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Not on this phone: the next one
+        }
+    }
 }

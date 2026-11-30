@@ -43,6 +43,7 @@ import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.Delivery
 import sh.hnet.messages.model.Message
 import sh.hnet.messages.model.SendFailure
+import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.Transport
 import sh.hnet.messages.sms.SmsSender
 import sh.hnet.messages.ui.components.TooltipIconButton
@@ -115,7 +116,7 @@ fun shareText(context: Context, text: String) {
  * A message's details (SPEC §5.3.7) in a sheet: segmented key/value rows – type (SMS, SMS in Unicode, MMS), from or to, sent and received, the state with the failure's reason, the parts of an SMS; Retry for a failed or waiting SMS, and Copy.
  */
 @Composable
-fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<String, Person>, meta: suspend (String) -> MessageMeta?, onRetry: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit) {
+fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<String, Person>, sims: List<Sim>, meta: suspend (String) -> MessageMeta?, onRetry: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val info by produceState<MessageMeta?>(null, message.key) { value = meta(message.key) }
     val length = if (message.transport == Transport.SMS) SmsSender.length(message.text) else null
@@ -137,6 +138,8 @@ fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<S
             message.sent?.let { add(stringResource(R.string.label_sent_at) to dateTime(it)) }
             add(stringResource(R.string.label_received_at) to dateTime(message.date))
         }
+        // The SIM it came or went on, with two SIMs only (SPEC §5.3.7)
+        if (sims.size >= 2) sims.firstOrNull { it.subId == message.subId }?.let { add(stringResource(R.string.label_sim) to it.name) }
         stateText(message, info)?.let { add(stringResource(R.string.label_state) to it) }
         if (length != null) add(stringResource(R.string.label_parts) to stringResource(R.string.label_parts_value, length.parts, message.text.length))
         message.subject?.let { add(stringResource(R.string.label_subject) to it) }

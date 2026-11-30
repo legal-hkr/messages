@@ -92,7 +92,7 @@ object MessageNotifications {
     /**
      * Posts (or replaces) [threadId]'s notification with its unread received messages, oldest first, as a conversation the system knows (its long-lived shortcut, pushed first; its locus); removes it when nothing is unread any more. Actions: Reply (one person who can be answered; sent as any message, the reply then shown in the notification) and Mark as read. [alert] false updates it silently; [reply] adds the user's reply after the messages (posted right after it was sent, before they are marked read).
      */
-    fun showConversation(context: Context, store: MessageStore, people: People, threadId: Long, manyColors: Boolean, alert: Boolean = true, reply: String? = null) {
+    fun showConversation(context: Context, store: MessageStore, people: People, threadId: Long, manyColors: Boolean, alert: Boolean = true, reply: String? = null, replyBy: String? = null) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val participants = store.participants(threadId)
         val group = participants.size > 1
@@ -123,7 +123,8 @@ object MessageNotifications {
             style.addMessage(Notification.MessagingStyle.Message(text, message.date, person(sender)))
         }
         // The user's own reply: no sender (the style's user)
-        reply?.let { style.addMessage(Notification.MessagingStyle.Message(it, System.currentTimeMillis(), null as Person?)) }
+        // [replyBy]: "You (with Orange)" when it went with another SIM than the conversation's
+        reply?.let { style.addMessage(Notification.MessagingStyle.Message(it, System.currentTimeMillis(), replyBy?.let { name -> Person.Builder().setName(name).build() })) }
         val builder = Notification.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
             .setStyle(style)

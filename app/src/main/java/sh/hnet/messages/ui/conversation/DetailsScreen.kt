@@ -32,7 +32,10 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +57,7 @@ import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.components.SettingsGroup
 import sh.hnet.messages.ui.components.SettingsLinkRow
+import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsNote
 import sh.hnet.messages.ui.components.SettingsPage
 import sh.hnet.messages.ui.components.TooltipIconButton
@@ -65,7 +69,9 @@ import sh.hnet.messages.ui.components.settingsRowColors
  * A conversation's details (SPEC §5.3.7a, §5.6, boards 04 and 09), as stage 1a shows them: the avatar, the name and the number with its type, Call and Contact as icon-only pills (Dialer's and Contacts' quick actions), the notification settings; a group's members. Mute, the SIM, Media and files, Archive, Block and Delete join with their stages. Shares the conversation's state (its participants and their contacts).
  */
 @Composable
-fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit) {
+fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit, onOpenSendingSettings: () -> Unit) {
+    val sim by model.sim.collectAsStateWithLifecycle()
+    var choosingSim by rememberSaveable { mutableStateOf(false) }
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
@@ -107,6 +113,28 @@ fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNum
                         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                         .putExtra(Settings.EXTRA_CHANNEL_ID, MessageNotifications.CHANNEL_MESSAGES)
                     tell(runCatching { context.startActivity(intent) }.isSuccess)
+                }
+            }
+            // Two SIMs: the conversation's, chosen here as above Send (SPEC §5.3.7a)
+            if (sim.shown) {
+                row { shapes ->
+                    // The same menu as the top bar's SIM part (SPEC-sim-and-composer §4), under the row
+                    Box {
+                        SettingsNavigationRow(shapes, R.drawable.ic_sim_card, stringResource(R.string.label_sim), sim.current?.name ?: stringResource(R.string.label_choose_sim)) { choosingSim = true }
+                        SimMenu(
+                            expanded = choosingSim,
+                            sim = sim,
+                            onChoose = {
+                                choosingSim = false
+                                model.chooseSim(it)
+                            },
+                            onOpenDefault = {
+                                choosingSim = false
+                                onOpenSendingSettings()
+                            },
+                            onDismiss = { choosingSim = false },
+                        )
+                    }
                 }
             }
         }

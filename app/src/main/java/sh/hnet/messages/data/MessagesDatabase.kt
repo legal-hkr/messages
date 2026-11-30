@@ -1,6 +1,7 @@
 package sh.hnet.messages.data
 
 import android.content.Context
+import androidx.room3.AutoMigration
 import androidx.room3.Dao
 import androidx.room3.Database
 import androidx.room3.Entity
@@ -11,6 +12,7 @@ import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import kotlinx.coroutines.flow.Flow
+import sh.hnet.messages.model.Addresses
 
 /**
  * A conversation's unsent text (LOGIKA §3.3, D7): kept here, not as the provider's draft, whose triggers would move the thread to the top with "now" in every messaging app.
@@ -86,14 +88,49 @@ interface MessageMetaDao {
     suspend fun deleteAll(keys: List<String>)
 }
 
-/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. */
-@Database(entities = [Draft::class, MessageMeta::class, Sending::class], version = 1)
+/**
+ * The SIM a conversation sends with, as the user chose it (SPEC §5.4.5, LOGIKA §3.4): by the conversation's address set ([Conversations.key]), so it outlives the thread (deleted and made again); the subscription id, and the slot and name to find the SIM again with another id. [goneNoticed]: the card "(Play) is gone" was shown for its absence, once (SPEC §5.18).
+ */
+@Entity(tableName = "conversation_sim")
+data class ConversationSim(@PrimaryKey val addresses: String, val subId: Int, val slot: Int, val name: String, val goneNoticed: Boolean = false)
+
+@Dao
+interface ConversationSimDao {
+    @Query("SELECT * FROM conversation_sim WHERE addresses = :addresses")
+    suspend fun get(addresses: String): ConversationSim?
+
+    @Query("SELECT * FROM conversation_sim WHERE addresses = :addresses")
+    fun observe(addresses: String): Flow<ConversationSim?>
+
+    @Upsert
+    suspend fun put(sim: ConversationSim)
+
+    /** Marks the card for [subId]'s absence seen or not, only while that SIM is still the remembered one. */
+    @Query("UPDATE conversation_sim SET goneNoticed = :noticed WHERE addresses = :addresses AND subId = :subId")
+    suspend fun setGoneNoticed(addresses: String, subId: Int, noticed: Boolean)
+
+    /** The same by the gone SIM's name (the screen knows only that). */
+    @Query("UPDATE conversation_sim SET goneNoticed = :noticed WHERE addresses = :addresses AND name = :name")
+    suspend fun setGoneNoticedByName(addresses: String, name: String, noticed: Boolean)
+
+    @Query("SELECT * FROM conversation_sim")
+    fun observeAll(): Flow<List<ConversationSim>>
+
+    /** Settings › Reset: the SIM chosen per conversation goes too (SPEC §5.17.9). */
+    @Query("DELETE FROM conversation_sim")
+    suspend fun deleteAll()
+}
+
+/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs. */
+@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun drafts(): DraftDao
 
     abstract fun meta(): MessageMetaDao
 
     abstract fun sending(): SendingDao
+
+    abstract fun sims(): ConversationSimDao
 
     companion object {
         @Volatile private var instance: MessagesDatabase? = null
@@ -105,4 +142,9 @@ abstract class MessagesDatabase : RoomDatabase() {
                 .also { instance = it }
         }
     }
+}
+
+/** A conversation's key in the app's database: its addresses, each as [Addresses.key] compares them, sorted. */
+object Conversations {
+    fun key(addresses: Collection<String>): String = addresses.map { Addresses.key(it) }.sorted().joinToString(",")
 }

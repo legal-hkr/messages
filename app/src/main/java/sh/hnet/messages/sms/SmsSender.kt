@@ -24,6 +24,7 @@ import sh.hnet.messages.model.SmsCounting
 import sh.hnet.messages.model.SmsLength
 import sh.hnet.messages.notify.ConversationShortcuts
 import sh.hnet.messages.notify.MessageNotifications
+import sh.hnet.messages.phone.Sims
 
 /**
  * Sending SMS (LOGIKA §6): the message goes to the provider's outbox first (its bubble shows "Sending…" at once), then to the radio through `SmsManager` for its SIM, one sent intent per part; [SmsStatusReceiver] moves it to sent, failed or waiting for service as the results come, and records the delivery reports. Blocking: off the main thread.
@@ -31,25 +32,27 @@ import sh.hnet.messages.notify.MessageNotifications
 class SmsSender(private val app: MessagesApplication) {
 
     /**
-     * Sends [text] to [address]: without its Polish letters when Settings › Sending says so (never to an emergency number); with the SIM the conversation's last received message came on, else the system's default for SMS. The thread is asked of the provider right before the message is written (a conversation whose messages were all deleted lost its thread meanwhile). Returns the thread it went into, or null when the provider refused to keep it.
+     * Sends [text] to [address]: without its Polish letters when Settings › Sending says so (never to an emergency number); with [subId], else the conversation's SIM as [SimPicker] tells it without asking (a reply from a notification, to a declined call). The thread is asked of the provider right before the message is written (a conversation whose messages were all deleted lost its thread meanwhile). Returns the thread it went into, or null when the provider refused to keep it.
      */
-    suspend fun send(address: String, text: String): Long? {
+    suspend fun send(address: String, text: String, subId: Int? = null): Long? {
         val settings = app.preferences.sending.first()
         val body = SmsCounting.outgoing(text, settings.withoutPolish, isEmergency(address))
         val threadId: Long
         val id: Long
-        val subId: Int
+        val sim: Int
         val reports: Boolean
         try {
             threadId = app.store.threadFor(setOf(address))
-            subId = app.store.lastReceivedSubId(threadId)?.takeIf { isActive(it) } ?: SubscriptionManager.getDefaultSmsSubscriptionId()
-            reports = settings.deliveryReports && carrierReports(subId)
-            id = app.store.insertOutgoing(threadId, address, body, subId, reports)?.lastPathSegment?.toLongOrNull() ?: return null
+            // The debug build's pretend SIM sends through the real one, and the message is the real one's
+            // The conversation's addresses as the thread keeps them (the screen remembers its SIM under those), not as this message wrote them
+            sim = Sims.real(subId ?: app.sims.subIdWithoutAsking(app.store.participants(threadId).ifEmpty { listOf(address) }, threadId, isEmergency(address)))
+            reports = settings.deliveryReports && carrierReports(sim)
+            id = app.store.insertOutgoing(threadId, address, body, sim, reports)?.lastPathSegment?.toLongOrNull() ?: return null
         } catch (e: Exception) {
             Log.e(TAG, "Couldn't write a message to the outbox: ${e.javaClass.simpleName}")
             return null
         }
-        withContext(NonCancellable) { dispatch(id, threadId, address, body, subId, reports, attempt = 1) }
+        withContext(NonCancellable) { dispatch(id, threadId, address, body, sim, reports, attempt = 1) }
         // A conversation with traffic is one the system knows (its shortcut, SPEC §5.12)
         ConversationShortcuts.push(app, app.store, app.people, threadId, app.preferences.display.first().avatarColors)
         return threadId
@@ -110,12 +113,6 @@ class SmsSender(private val app: MessagesApplication) {
         return if (SubscriptionManager.isValidSubscriptionId(subId)) manager.createForSubscriptionId(subId) else manager
     }
 
-    private fun isActive(subId: Int): Boolean = try {
-        app.getSystemService(SubscriptionManager::class.java)?.isActiveSubscriptionId(subId) == true
-    } catch (_: SecurityException) {
-        false
-    }
-
     /** Whether the carrier gives SMS delivery reports (the owner's Orange does, `:diag`); true when it can't be read. */
     private fun carrierReports(subId: Int): Boolean = if (app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) true else try {
         app.getSystemService(CarrierConfigManager::class.java)?.getConfigForSubId(subId, CarrierConfigManager.KEY_MMS_SMS_DELIVERY_REPORT_ENABLED_BOOL)?.getBoolean(CarrierConfigManager.KEY_MMS_SMS_DELIVERY_REPORT_ENABLED_BOOL, true) ?: true
@@ -125,7 +122,8 @@ class SmsSender(private val app: MessagesApplication) {
         true
     }
 
-    private fun isEmergency(address: String): Boolean = try {
+    /** Whether [address] is an emergency number (never transliterated, never asked a SIM for: SPEC §5.18, SPEC-sim-and-composer §5). */
+    fun isEmergency(address: String): Boolean = try {
         app.getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(address) == true
     } catch (_: Exception) {
         // A device without telephony, or the check refused: treated as one, so nothing is changed in the text
