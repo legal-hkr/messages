@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -68,7 +67,6 @@ import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.model.SimPick
 import sh.hnet.messages.model.SmsCounting
 import sh.hnet.messages.notify.MessageNotifications
-import sh.hnet.messages.phone.MobileData
 import sh.hnet.messages.phone.PhoneProblem
 import sh.hnet.messages.phone.PhoneProblems
 import sh.hnet.messages.phone.PhoneStateWatcher
@@ -265,13 +263,13 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
             counter = when {
                 !settings.partCounter -> null
                 // An MMS's ring: how full its last MMS is (owner, 1 Dec 2026), its number on the MMS badge
-                mms -> MmsPacking.counter(attached.map { it.size }, firstBytes(text, subjectText), limits.budget)
+                mms -> MmsPacking.counter(sendable(attached).map { it.size }, firstBytes(text, subjectText), limits.budget)
                 text.isEmpty() -> null
                 else -> SmsCounting.counter(text, length, settings.withoutPolish)
             },
             canSend = text.isNotBlank() || attached.isNotEmpty(),
             mms = mms,
-            mmsCount = if (mms) packs(text, subjectText, attached, limits).size else 1,
+            mmsCount = if (mms) packs(text, subjectText, sendable(attached), limits).size else 1,
             tooLarge = attached.firstOrNull { it.tooLarge },
             scaled = attached.any { it.scaled },
             limits = limits,
@@ -352,23 +350,6 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         }
     }
 
-    /** Mobile data off for the conversation's SIM: followed so what waits for it goes the moment it is back. */
-    private val mobileDataOff: StateFlow<Boolean> = sim.map { it.current?.subId }.distinctUntilChanged()
-        .flatMapLatest { subId -> MobileData.enabled(app, subId?.let(Sims::real)) }
-        .map { !it }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
-    init {
-        // Mobile data back on while the conversation is open: what waits for it goes at once, not at the job's next try (review)
-        viewModelScope.launch {
-            mobileDataOff.drop(1).filter { !it }.collect {
-                app.appScope.launch(Dispatchers.IO) {
-                    runCatching { app.mmsSender.retryWaiting() }
-                    runCatching { app.mms.retryWaiting() }
-                }
-            }
-        }
-    }
 
     /** Where each MMS being sent stands (sending, waiting for data, trying again), by its row: the bubbles' state lines. */
     val mmsSendStates: StateFlow<Map<Long, MmsSendState>> = app.meta.observeSends()
@@ -384,7 +365,9 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         val waiting = mmsSendStates.value.containsKey(id)
         if (waiting) mmsRetried.update { it + id }
         app.appScope.launch(Dispatchers.IO) {
-            if (waiting) app.mmsSender.sendNow(id) else app.mmsSender.retry(id)
+            if (!waiting) app.mmsSender.retry(id)
+            // Not sent now (the job's try under way, gone meanwhile): no try of the user's to follow
+            else if (!app.mmsSender.sendNow(id)) mmsRetried.update { it - id }
         }
     }
 
@@ -393,10 +376,10 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
 
     private val noData = MutableStateFlow(emptySet<Long>())
 
-    /** MMS the user sent again here that found no mobile data again: their bubble says so in the error color for a moment, as [stillNoService]. */
-    val stillNoData: StateFlow<Set<Long>> = noData
+    /** MMS the user sent again here that waits again – for mobile data, or for the carrier's server: their bubble says so in the error color for a moment, as [stillNoService]. */
+    val stillMmsWaiting: StateFlow<Set<Long>> = noData
 
-    private fun noticeNoData(id: Long) {
+    private fun noticeStillWaiting(id: Long) {
         noData.update { it + id }
         viewModelScope.launch {
             delay(NOTICE_MS)
@@ -406,14 +389,11 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
 
     init {
         viewModelScope.launch {
-            app.mmsSender.waits.filter { it in mmsRetried.value }.collect { id ->
+            // The end of a try the user started, whatever it was (review: a later automatic try's "no data" was said as if tapped)
+            app.mmsSender.ends.filter { (id, _) -> id in mmsRetried.value }.collect { (id, state) ->
                 mmsRetried.update { it - id }
-                noticeNoData(id)
+                if (state == MmsSendState.WAITING_FOR_DATA || state == MmsSendState.RETRYING) noticeStillWaiting(id)
             }
-        }
-        // A try that ended otherwise (sent, failed: its state gone) is no longer the user's
-        viewModelScope.launch {
-            mmsSendStates.collect { states -> mmsRetried.update { retried -> retried.filterTo(HashSet()) { it in states } } }
         }
     }
 
@@ -762,6 +742,9 @@ private fun isMms(text: String, subject: String, attached: List<OutgoingAttachme
 /** The MMS what the composer holds goes as – one function for the composer's count and for Send (review: they differed at the edge). */
 private fun packs(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): List<List<Int>> =
     MmsPacking.pack(attached.map { it.size }, firstBytes(text, subject), limits.budget)
+
+/** What the badge and the ring count: the attachments that can go (one too large stops Send, review: it showed an MMS more and a full ring). */
+private fun sendable(attached: List<OutgoingAttachment>): List<OutgoingAttachment> = attached.filterNot { it.tooLarge }
 
 /** What the text and the subject take in the first MMS. */
 private fun firstBytes(text: String, subject: String): Long =

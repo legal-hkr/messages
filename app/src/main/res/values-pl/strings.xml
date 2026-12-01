@@ -263,6 +263,9 @@
     <string name="label_waiting_data">Oczekiwanie na dane komórkowe</string>
     <string name="msg_waiting_data_retry">Oczekiwanie na dane komórkowe. Dotknij, aby wysłać teraz.</string>
     <string name="msg_still_no_data">Nadal brak danych komórkowych</string>
+    <string name="label_waiting_server">Oczekiwanie na serwer</string>
+    <string name="msg_waiting_server_retry">Oczekiwanie na serwer. Dotknij, aby wysłać teraz.</string>
+    <string name="msg_still_no_server">Nadal brak połączenia z serwerem</string>
     <string name="label_preparing_attachments">Przygotowywanie załączników…</string>
     <string name="msg_too_many_attachments">Załączniki w jednej wiadomości: najwyżej %1$d.</string>
     <string name="msg_mms_not_saved">Nie udało się zapisać MMS-a. Wrócił do pola wiadomości.</string>

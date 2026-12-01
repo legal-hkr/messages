@@ -419,11 +419,13 @@ private fun MetaLine(message: Message, stillWaiting: Boolean, modifier: Modifier
                 StateIcon(if (delivered) R.drawable.ic_done_all else R.drawable.ic_done, stringResource(if (delivered) R.string.label_delivered else R.string.label_sent), colors.onSurfaceVariant)
             }
             // An MMS waiting for mobile data as an SMS waiting for service (owner, 1 Dec 2026: the same words, a tap sends it now, "Still no mobile data" for a moment when it can't); one sending or about to try again shows "Sending…"
-            MessageBox.OUTBOX -> if (message.transport == Transport.MMS && LocalMms.current.sendStates[message.id] == MmsSendState.WAITING_FOR_DATA) {
+            // One the carrier's server didn't take for now, tried again by itself, the same way: "Waiting for the server. Tap to send now." (owner, 1 Dec 2026)
+            MessageBox.OUTBOX -> if (message.transport == Transport.MMS && LocalMms.current.sendStates[message.id].let { it == MmsSendState.WAITING_FOR_DATA || it == MmsSendState.RETRYING }) {
+                val data = LocalMms.current.sendStates[message.id] == MmsSendState.WAITING_FOR_DATA
                 if (stillWaiting) {
-                    Text(stringResource(R.string.msg_still_no_data), style = MaterialTheme.typography.labelSmall, color = colors.error)
+                    Text(stringResource(if (data) R.string.msg_still_no_data else R.string.msg_still_no_server), style = MaterialTheme.typography.labelSmall, color = colors.error)
                 } else {
-                    Text(stringResource(R.string.msg_waiting_data_retry), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text(stringResource(if (data) R.string.msg_waiting_data_retry else R.string.msg_waiting_server_retry), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             } else {
                 CircularProgressIndicator(Modifier.size(12.dp), color = colors.onSurfaceVariant, strokeWidth = 1.5.dp)

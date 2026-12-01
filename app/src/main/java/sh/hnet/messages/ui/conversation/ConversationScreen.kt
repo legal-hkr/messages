@@ -125,7 +125,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
     val stillNoService by model.stillNoService.collectAsStateWithLifecycle()
-    val stillNoData by model.stillNoData.collectAsStateWithLifecycle()
+    val stillMmsWaiting by model.stillMmsWaiting.collectAsStateWithLifecycle()
     val mmsStates by model.mmsStates.collectAsStateWithLifecycle()
     val sendStates by model.mmsSendStates.collectAsStateWithLifecycle()
     val attached by model.attachments.collectAsStateWithLifecycle()
@@ -381,7 +381,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     bubbleWidth,
                     selected.mapTo(HashSet()) { it.key },
                     stillNoService,
-                    stillNoData,
+                    stillMmsWaiting,
                     onMoreNeeded = model::loadMore,
                     jumpTo = jump?.first,
                     onJumpNeedsAll = model::loadAll,
@@ -565,7 +565,7 @@ private fun Messages(
     bubbleWidth: Dp,
     selected: Set<String>,
     stillNoService: Set<Long>,
-    stillNoData: Set<Long>,
+    stillMmsWaiting: Set<Long>,
     onMoreNeeded: () -> Unit,
     jumpTo: String?,
     onJumpNeedsAll: () -> Unit,
@@ -633,7 +633,7 @@ private fun Messages(
                         bubbleWidth,
                         revealed = revealed == item.key,
                         selected = item.key in selected,
-                        stillWaiting = if (item.message.transport == Transport.SMS) item.message.id in stillNoService else item.message.id in stillNoData,
+                        stillWaiting = if (item.message.transport == Transport.SMS) item.message.id in stillNoService else item.message.id in stillMmsWaiting,
                         onTap = { if (onTap(item.message)) revealed = item.key },
                         onLongPress = { onLongPress(item.message) },
                         onMessageNumber = onMessageNumber,

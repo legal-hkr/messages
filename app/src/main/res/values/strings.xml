@@ -262,6 +262,9 @@
     <string name="label_waiting_data">Waiting for mobile data</string>
     <string name="msg_waiting_data_retry">Waiting for mobile data. Tap to send now.</string>
     <string name="msg_still_no_data">Still no mobile data</string>
+    <string name="label_waiting_server">Waiting for the server</string>
+    <string name="msg_waiting_server_retry">Waiting for the server. Tap to send now.</string>
+    <string name="msg_still_no_server">Still can’t reach the server</string>
     <string name="label_preparing_attachments">Preparing attachments…</string>
     <string name="msg_too_many_attachments">Attachments in one message: at most %1$d.</string>
     <string name="msg_mms_not_saved">Couldn’t save the MMS. It’s back in the field.</string>

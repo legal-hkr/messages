@@ -522,6 +522,7 @@ private fun ViewerScreen(
                         onOpenWith = { openWith(shown) },
                         zoomKey = isCurrent,
                         pager = handoff,
+                        playing = isCurrent && revealed,
                     )
                 }
             }

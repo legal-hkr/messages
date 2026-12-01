@@ -264,10 +264,9 @@ object Capture {
     fun offered(context: Context, action: String): Boolean =
         context.packageManager.queryIntentActivities(Intent(action), PackageManager.ResolveInfoFlags.of(0)).isNotEmpty()
 
-    /** A new file in `cache/capture/` for the camera app to write, as the app's FileProvider serves it; earlier ones go. */
+    /** A new file in `cache/capture/` for the camera app to write, as the app's FileProvider serves it. Earlier ones are left: each goes once its copy is prepared ([delete]), and the start sweeps old ones (review: a sweep here deleted a capture still being prepared). */
     fun file(context: Context, extension: String): Uri? = try {
         val dir = File(context.cacheDir, "capture").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "capture-${System.currentTimeMillis()}.$extension").apply { createNewFile() }
         FileProvider.getUriForFile(context, context.packageName + MmsFiles.AUTHORITY_SUFFIX, file)
     } catch (_: Exception) {
@@ -331,6 +330,6 @@ class PickInGallery : ActivityResultContract<Int, List<Uri>>() {
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
 
         /** Whether Gallery is there to pick in. */
-        fun offered(context: Context): Boolean = context.packageManager.resolveActivity(intent(), 0) != null
+        fun offered(context: Context): Boolean = context.packageManager.resolveActivity(intent(), PackageManager.ResolveInfoFlags.of(0)) != null
     }
 }

@@ -38,9 +38,9 @@ object PretendMmsc {
     fun setAnswer(context: Context, answer: Answer) = prefs(context).edit { putString(ANSWER, answer.name) }
 
     /**
-     * How it answers now: as set, but "no data" whenever the emulator's mobile data is off (`adb shell svc data disable`), as the system's MmsService answers on a phone without the SIM's "MMS without mobile data" setting.
+     * How it answers now: as set, but "no data" whenever the emulator's mobile data is off (`adb shell svc data disable`) or it has no service (airplane mode), as the system's MmsService answers on a phone without the SIM's "MMS without mobile data" setting.
      */
-    private fun answerNow(context: Context): Answer = if (!MobileData.isOn(context, null)) Answer.NO_DATA else answer(context)
+    private fun answerNow(context: Context): Answer = if (!MobileData.readyNow(context, null)) Answer.NO_DATA else answer(context)
 
     /** Installs the pretend MMSC, and keeps it on for the next processes: it answers downloads and, as the same answer says, sends (the message → sent, no data → waiting, gone → failed). */
     fun install(context: Context, downloads: MmsDownloads, sender: MmsSender) {

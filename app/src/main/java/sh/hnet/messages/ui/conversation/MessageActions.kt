@@ -98,10 +98,10 @@ fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState
     }
 }
 
-/** A message that can be sent again by hand: a failed or waiting SMS; a failed MMS of one's own, or one waiting for mobile data ([sendState], owner, 1 Dec 2026: as a waiting SMS). */
+/** A message that can be sent again by hand: a failed or waiting SMS; a failed MMS of one's own, or one waiting for mobile data or for the carrier's server ([sendState], owner, 1 Dec 2026: as a waiting SMS). */
 fun Message.retryable(sendState: MmsSendState?): Boolean = when (transport) {
     Transport.SMS -> box == Box.FAILED || box == Box.QUEUED
-    Transport.MMS -> (box == Box.FAILED && pending == null) || (box == Box.OUTBOX && sendState == MmsSendState.WAITING_FOR_DATA)
+    Transport.MMS -> (box == Box.FAILED && pending == null) || (box == Box.OUTBOX && (sendState == MmsSendState.WAITING_FOR_DATA || sendState == MmsSendState.RETRYING))
 }
 
 /** The texts of [messages] in time order, a blank line between them (SPEC §5.3.6: Copy of several). */
@@ -182,7 +182,13 @@ fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<S
 @Composable
 private fun stateText(message: Message, sendState: MmsSendState?, meta: MessageMeta?): String? = when (message.box) {
     Box.INBOX -> null
-    Box.OUTBOX -> stringResource(if (sendState == MmsSendState.WAITING_FOR_DATA) R.string.label_waiting_data else R.string.label_sending)
+    Box.OUTBOX -> stringResource(
+        when (sendState) {
+            MmsSendState.WAITING_FOR_DATA -> R.string.label_waiting_data
+            MmsSendState.RETRYING -> R.string.label_waiting_server
+            else -> R.string.label_sending
+        },
+    )
     Box.SENT -> when (message.delivery) {
         Delivery.DELIVERED -> stringResource(R.string.label_delivered)
         Delivery.FAILED -> stringResource(R.string.label_not_delivered)

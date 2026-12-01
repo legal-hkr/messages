@@ -88,15 +88,15 @@ class MmsSender(private val app: MessagesApplication) {
     }
 
     /** A failed MMS sent again by hand (a tap on its bubble, the selection's or the details' Retry): back to the outbox, its tries counted anew. Claimed first, so the job meanwhile doesn't send it too. */
-    /** MMS whose try found no mobile data again (their id): a conversation says so on one the user sent again by hand, as an SMS that found no service. */
-    val waits = MutableSharedFlow<Long>(extraBufferCapacity = 16)
+    /** How each try ended (the MMS's id): the state it waits in, or null when it was sent or failed. A conversation follows the tries the user started by hand, and says "Still no mobile data" for one that waits for it again, as an SMS that found no service. */
+    val ends = MutableSharedFlow<Pair<Long, MmsSendState?>>(extraBufferCapacity = 32)
 
     /**
      * An MMS waiting for mobile data or for another try, sent now by hand (a tap on its bubble, Retry in the selection or its details – as a waiting SMS); claimed under the lock with its box checked, so the job's try isn't doubled. Its tries aren't reset: a hand's try counts as one.
      */
-    suspend fun sendNow(id: Long) {
+    suspend fun sendNow(id: Long): Boolean {
         try {
-            val sim = writer.outgoingRow(id)?.subId ?: return
+            val sim = writer.outgoingRow(id)?.subId ?: return false
             val claimed = lock.withLock {
                 if (started.containsKey(id) || !writer.inOutbox(id)) return@withLock false
                 val waiting = state(id).let { it == MmsSendState.WAITING_FOR_DATA || it == MmsSendState.RETRYING }
@@ -104,9 +104,11 @@ class MmsSender(private val app: MessagesApplication) {
                 waiting
             }
             if (claimed) withContext(NonCancellable) { dispatch(id, sim) }
+            return claimed
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't send an MMS now: ${e.javaClass.simpleName}")
             started.remove(id)
+            return false
         }
     }
 
@@ -212,6 +214,7 @@ class MmsSender(private val app: MessagesApplication) {
                     writer.outgoingRow(id)?.let { MessageNotifications.cancelNotSent(app, it.threadId) }
                 }
                 forget(id)
+                ends.tryEmit(id to null)
                 return
             }
             if (started[id] != stamp || !writer.inOutbox(id)) {
@@ -251,7 +254,8 @@ class MmsSender(private val app: MessagesApplication) {
             return
         }
         put(id, state, tries)
-        if (state == MmsSendState.WAITING_FOR_DATA) waits.tryEmit(id)
+        ends.tryEmit(id to state)
+        if (state == MmsSendState.WAITING_FOR_DATA) app.dataWatch.start()
         // A minute more with each try (at most ten while waiting for data)
         MmsJob.schedule(app, RETRY_DELAY_MS * (if (state == MmsSendState.WAITING_FOR_DATA) tries.coerceAtMost(10) else tries))
     }
@@ -259,6 +263,7 @@ class MmsSender(private val app: MessagesApplication) {
     /** The MMS failed: into the failed box (its bubble says "Not sent", a tap tries again), its state gone; off screen the "Not sent" notification. */
     private suspend fun fail(id: Long) {
         forget(id)
+        ends.tryEmit(id to null)
         if (!writer.moveOutgoing(id, Telephony.Mms.MESSAGE_BOX_OUTBOX, Telephony.Mms.MESSAGE_BOX_FAILED)) return
         val threadId = writer.outgoingRow(id)?.threadId ?: return
         if (app.visibleThread.value != threadId) {

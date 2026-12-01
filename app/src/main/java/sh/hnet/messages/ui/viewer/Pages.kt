@@ -212,9 +212,10 @@ internal fun screenLongSide(): Int {
  * One picture in the viewer (Gallery's photo page without its tiles: an MMS picture is small, carriers keep them to about 640 × 480): decoded for the screen, zoomed by pinch and double tap; a loading indicator only after a second; a picture that can't be read shows the family's problem card.
  *
  * @param onLoaded The picture is drawn (the flight in hands over to it), with the still for the flight back (an animation's first frame)
+ * @param playing An animation moves: the page shown, the viewer revealed
  */
 @Composable
-fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Unit, onOpenWith: () -> Unit, zoomKey: Any, pager: PagerHandoff?) {
+fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Unit, onOpenWith: () -> Unit, zoomKey: Any, pager: PagerHandoff?, playing: Boolean = true) {
     val context = LocalContext.current
     val longSide = screenLongSide()
     val picture by produceState<Picture?>(ViewerPictures.peek(page.partId, longSide), page.partId, longSide) {
@@ -261,10 +262,12 @@ fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Un
                 is Picture.Still -> Image(current.image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fade })
                 is Picture.Animated -> AndroidView(
                     factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+                    // Moving only on the page shown once the viewer is revealed: under the flight it stays at the first frame the still flew as (review: a jump to another frame on landing), and pages beside it wait
                     update = { view ->
                         view.setImageDrawable(current.drawable)
-                        current.drawable.start()
+                        if (playing) current.drawable.start() else current.drawable.stop()
                     },
+                    onRelease = { current.drawable.stop() },
                     modifier = Modifier.fillMaxSize(),
                 )
                 else -> {}

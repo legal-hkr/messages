@@ -108,6 +108,10 @@ interface MessageMetaDao {
     /** The states of MMS being sent (`mms-send:<row>`, [sh.hnet.messages.mms.MmsSender.KEY_PREFIX]), for their bubbles. */
     @Query("SELECT * FROM message_meta WHERE `key` LIKE 'mms-send:%'")
     fun observeSends(): Flow<List<MessageMeta>>
+
+    /** How many MMS, sent or downloaded, wait for mobile data ([sh.hnet.messages.mms.DataWatch]). */
+    @Query("SELECT COUNT(*) FROM message_meta WHERE (`key` LIKE 'mms-send:%' OR `key` LIKE 'mms-download:%') AND failure = 'WAITING_FOR_DATA'")
+    suspend fun waitingForData(): Int
 }
 
 /**

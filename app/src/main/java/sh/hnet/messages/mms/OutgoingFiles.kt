@@ -112,8 +112,13 @@ object OutgoingFiles {
 
     /** At start: the camera app's pictures and videos (`cache/capture/`) no attachment needs any more. */
     fun tidyCaptures(context: Context) {
-        File(context.cacheDir, "capture").listFiles()?.forEach { it.delete() }
+        // Only old ones: the process may have been ended while the camera app was open, and the capture comes back to this start (review)
+        val before = System.currentTimeMillis() - CAPTURE_KEEP_MS
+        File(context.cacheDir, "capture").listFiles()?.forEach { if (it.lastModified() < before) it.delete() }
     }
+
+    /** How long a capture may wait for its camera app and its preparation before the start sweeps it. */
+    private const val CAPTURE_KEEP_MS = 60 * 60 * 1000L
 
     /**
      * A picture made to fit (LOGIKA §8): scaled into the carrier's box in its own orientation, JPEG at 90, 80 … 50, and smaller by a quarter while even 50 is too large. A picture already inside the box and small enough is still encoded again, so its EXIF (and location) stays behind.

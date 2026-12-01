@@ -212,7 +212,10 @@ class MmsDownloads(private val app: MessagesApplication) {
         // A minute more with each try (at most ten while waiting for data: it may come back any time)
         when (settled) {
             MmsState.RETRYING -> MmsJob.schedule(app, RETRY_DELAY_MS * tries)
-            MmsState.WAITING_FOR_DATA -> MmsJob.schedule(app, RETRY_DELAY_MS * tries.coerceAtMost(10))
+            MmsState.WAITING_FOR_DATA -> {
+                MmsJob.schedule(app, RETRY_DELAY_MS * tries.coerceAtMost(10))
+                app.dataWatch.start()
+            }
             else -> Unit
         }
         notify(threadId, alert = tries == 1)
