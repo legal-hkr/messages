@@ -225,6 +225,8 @@
     <string name="label_picture_size_compatible">Tryb zgodności (%1$d × %2$d)</string>
     <string name="label_picture_box">%1$d × %2$d</string>
     <string name="msg_picture_size">Zdjęcia w MMS-ach są zmniejszane do wybranego rozmiaru, w najlepszej jakości, na jaką pozwala limit operatora. Tryb zgodności używa rozmiaru operatora (dla starszych telefonów).</string>
+    <string name="content_description_show_hdr">Pokaż w HDR</string>
+    <string name="content_description_show_sdr">Pokaż w SDR</string>
     <string name="label_number_with_type">%1$s, %2$s</string>
     <string name="action_save_to_gallery">Zapisz w galerii</string>
     <string name="msg_saved_to_gallery">Zapisano w galerii</string>

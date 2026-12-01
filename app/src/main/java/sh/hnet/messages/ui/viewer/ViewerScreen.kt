@@ -3,6 +3,7 @@
 package sh.hnet.messages.ui.viewer
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -34,17 +35,23 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +59,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -411,7 +419,10 @@ private fun ViewerScreen(
         if (barsShown) controller.show(WindowInsetsCompat.Type.systemBars()) else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
     DisposableEffect(window) {
-        onDispose { window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars()) } }
+        onDispose {
+            window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars()) }
+            window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+        }
     }
     // The shell's snackbars above the toolbar while the viewer is open
     val raise = LocalSnackbarRaise.current
@@ -422,6 +433,13 @@ private fun ViewerScreen(
     }
 
     val page = byId[currentId]
+    // HDR as Gallery's viewer (owner, 1 Dec 2026: MMS photos keep their gain map): the window in HDR while an HDR picture is the page shown, the viewer revealed and its toggle not at SDR; switched at once (Gallery: easing looked worse)
+    val hdrOf = remember { mutableStateMapOf<Long, Boolean>() }
+    var sdr by remember(currentId) { mutableStateOf(false) }
+    val hdr = page?.video == false && hdrOf[currentId] == true
+    LaunchedEffect(currentId, hdr, sdr, revealed, window) {
+        window?.colorMode = if (hdr && !sdr && revealed) ActivityInfo.COLOR_MODE_HDR else ActivityInfo.COLOR_MODE_DEFAULT
+    }
     val video = page?.video == true
     // The screen stays on while a video plays
     val keepOn = video && playback.playing
@@ -523,6 +541,7 @@ private fun ViewerScreen(
                         zoomKey = isCurrent,
                         pager = handoff,
                         playing = isCurrent && revealed,
+                        onHdr = { hdrOf[shown.partId] = it },
                     )
                 }
             }
@@ -533,6 +552,9 @@ private fun ViewerScreen(
                 TopBar(
                     page,
                     actions.nameOf(page),
+                    hdr = hdr,
+                    sdr = sdr,
+                    onSdr = { sdr = it },
                     onBack = { close() },
                     onCopy = {
                         scope.launch {
@@ -580,7 +602,7 @@ private val SNACKBAR_ABOVE = 92.dp
 
 /** The top bar (Gallery's): a `surfaceContainer` band from the top edge, Back, who sent the message and when, More. */
 @Composable
-private fun TopBar(page: MediaPage, name: String, onBack: () -> Unit, onCopy: () -> Unit, onOpenWith: () -> Unit) {
+private fun TopBar(page: MediaPage, name: String, hdr: Boolean, sdr: Boolean, onSdr: (Boolean) -> Unit, onBack: () -> Unit, onCopy: () -> Unit, onOpenWith: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     TopAppBar(
         title = {
@@ -591,6 +613,19 @@ private fun TopBar(page: MediaPage, name: String, onBack: () -> Unit, onCopy: ()
         },
         navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack) },
         actions = {
+            // Gallery's HDR toggle: on (HDR) by default, off shows the picture in SDR
+            if (hdr) {
+                val label = stringResource(if (!sdr) R.string.content_description_show_sdr else R.string.content_description_show_hdr)
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+                    tooltip = { PlainTooltip { Text(label) } },
+                    state = rememberTooltipState(),
+                ) {
+                    FilledTonalIconToggleButton(checked = !sdr, onCheckedChange = { onSdr(!it) }) {
+                        Icon(painterResource(R.drawable.ic_hdr_on), contentDescription = label)
+                    }
+                }
+            }
             Box {
                 TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.content_description_more), { more = true })
                 DropdownMenuPopup(expanded = more, onDismissRequest = { more = false }) {

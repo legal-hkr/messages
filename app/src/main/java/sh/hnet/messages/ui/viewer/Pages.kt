@@ -74,8 +74,8 @@ import sh.hnet.messages.model.MediaPage
 
 /** A picture decoded for the viewer. */
 sealed interface Picture {
-    /** A still picture at the screen's size; [full] its own size. */
-    class Still(val image: ImageBitmap, val full: IntSize) : Picture
+    /** A still picture at the screen's size; [full] its own size; [hdr] with its gain map (an Ultra HDR photo – an MMS keeps it, Gallery's viewer shows it so). */
+    class Still(val image: ImageBitmap, val full: IntSize, val hdr: Boolean = false) : Picture
 
     /** A GIF or animated WebP, looping. */
     class Animated(val drawable: AnimatedImageDrawable, val full: IntSize) : Picture
@@ -151,7 +151,7 @@ object ViewerPictures {
                 }
                 // The header's size is the stored one; the decoder turns the picture upright, so its own size follows the bitmap's shape
                 val upright = if ((bitmap.width > bitmap.height) == (full.width > full.height)) full else IntSize(full.height, full.width)
-                Picture.Still(bitmap.asImageBitmap(), upright).also { stills.put("$partId@$longSide", it) }
+                Picture.Still(bitmap.asImageBitmap(), upright, bitmap.hasGainmap()).also { stills.put("$partId@$longSide", it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -213,21 +213,29 @@ internal fun screenLongSide(): Int {
  *
  * @param onLoaded The picture is drawn (the flight in hands over to it), with the still for the flight back (an animation's first frame)
  * @param playing An animation moves: the page shown, the viewer revealed
+ * @param onHdr Whether the picture drawn is an HDR one (its gain map), for the window's color mode
  */
 @Composable
-fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Unit, onOpenWith: () -> Unit, zoomKey: Any, pager: PagerHandoff?, playing: Boolean = true) {
+fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Unit, onOpenWith: () -> Unit, zoomKey: Any, pager: PagerHandoff?, playing: Boolean = true, onHdr: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val longSide = screenLongSide()
     val picture by produceState<Picture?>(ViewerPictures.peek(page.partId, longSide), page.partId, longSide) {
         value = ViewerPictures.screen(context, page.partId, page.contentType, longSide)
     }
     val loadedNow by rememberUpdatedState(onLoaded)
+    val hdrNow by rememberUpdatedState(onHdr)
     LaunchedEffect(picture) {
         when (val shown = picture) {
-            is Picture.Still -> loadedNow(shown.image)
+            is Picture.Still -> {
+                hdrNow(shown.hdr)
+                loadedNow(shown.image)
+            }
             // An animation flies back as its first frame, as it came
             is Picture.Animated -> loadedNow(ViewerPictures.firstFrame(context, page.partId, longSide))
-            Picture.Broken -> loadedNow(null)
+            Picture.Broken -> {
+                hdrNow(false)
+                loadedNow(null)
+            }
             null -> {}
         }
     }
