@@ -22,6 +22,8 @@ import sh.hnet.messages.data.MessageMetaDao
 import sh.hnet.messages.data.MessagesDatabase
 import sh.hnet.messages.data.SendingDao
 import sh.hnet.messages.mms.MmsDownloads
+import sh.hnet.messages.mms.MmsSender
+import sh.hnet.messages.mms.OutgoingFiles
 import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.SendOutcome
@@ -68,6 +70,9 @@ class MessagesApplication : Application() {
     /** Receiving MMS: notifications, downloads, their answers. */
     val mms: MmsDownloads by lazy { MmsDownloads(this) }
 
+    /** Sending MMS (2b): the outbox through the system's MmsService. */
+    val mmsSender: MmsSender by lazy { MmsSender(this) }
+
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
 
@@ -109,6 +114,10 @@ class MessagesApplication : Application() {
         appScope.launch(Dispatchers.IO) {
             if (Access.isDefaultSmsApp(this@MessagesApplication)) {
                 runCatching { mms.start() }.onFailure { Log.w("Messages", "Couldn't take the waiting MMS: ${it.javaClass.simpleName}") }
+                runCatching { mmsSender.start() }.onFailure { Log.w("Messages", "Couldn't take the outgoing MMS: ${it.javaClass.simpleName}") }
+                // Attachment files no draft uses any more (a conversation deleted with its draft)
+                runCatching { OutgoingFiles.tidy(this@MessagesApplication, drafts.all()) }
+                runCatching { OutgoingFiles.tidyCaptures(this@MessagesApplication) }
             }
         }
     }

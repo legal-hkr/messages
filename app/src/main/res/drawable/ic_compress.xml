@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+  <!-- Material Icons "compress" (Apache 2.0), drawn on the 960 grid of the app's Material Symbols -->
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M320,760h120v120h80v-120h120l-160,-160 -160,160zM640,160h-120v-120h-80v120h-120l160,160 160,-160zM160,360v80h640v-80L160,360zM160,480h640v80L160,560z"/>
+</vector>

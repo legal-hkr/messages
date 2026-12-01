@@ -68,7 +68,7 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
         if (!Access.isDefaultSmsApp(app)) return@flatMapLatest flowOf(ListState.NoRole)
         merge(app.store.changes, app.people.changes).debounce(300).onStart { emit(Unit) }
             .combine(app.preferences.display) { _, _ -> }
-            .combine(app.drafts.observeAll()) { _, drafts -> drafts.associate { it.threadId to it.text } }
+            .combine(app.drafts.observeAll()) { _, drafts -> drafts.associate { it.threadId to it.text.ifBlank { it.subject?.takeIf(String::isNotBlank) ?: if (it.attachments.isNotEmpty()) MMS_DRAFT else "" } } }
             // Two SIMs: each conversation's SIM by name (SPEC §5.2.1), its remembered one else its newest message's
             .combine(app.simList) { drafts, sims -> drafts to sims }
             .combine(app.database.sims().observeAll().catch { emit(emptyList()) }) { (drafts, sims), remembered -> Triple(drafts, sims, remembered.associateBy { it.addresses }) }
@@ -113,3 +113,6 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
         const val TAG = "ConversationList"
     }
 }
+
+/** A draft of attachments alone, on the list: what it is (the same word in every language). */
+private const val MMS_DRAFT = "MMS"

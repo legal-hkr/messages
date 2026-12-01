@@ -2,12 +2,19 @@
 
 package sh.hnet.messages.ui.conversation
 
+import android.net.Uri
+import android.provider.MediaStore
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -45,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -52,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
@@ -82,6 +93,7 @@ import sh.hnet.messages.model.Box as MessageBox
 import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.Message
+import sh.hnet.messages.model.MmsPacking
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.Transport
@@ -113,7 +125,11 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
     val stillNoService by model.stillNoService.collectAsStateWithLifecycle()
+    val stillNoData by model.stillNoData.collectAsStateWithLifecycle()
     val mmsStates by model.mmsStates.collectAsStateWithLifecycle()
+    val sendStates by model.mmsSendStates.collectAsStateWithLifecycle()
+    val attached by model.attachments.collectAsStateWithLifecycle()
+    val adding by model.adding.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
     val locale = LocalConfiguration.current.locales[0]
@@ -141,6 +157,53 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     var askDelete by remember { mutableStateOf<Set<String>?>(null) }
     // The attachment viewer (SPEC §5.7) over the conversation, opened on a picture or video; the bubbles' places for its flight
     val origins = remember { MediaOrigins() }
+    /** Retry by hand: an SMS or an MMS, each by its own sender. */
+    val retry: (Message) -> Unit = { message -> if (message.transport == Transport.MMS) model.retryMms(message.id) else model.retry(message.id) }
+
+    // The attachment menu (owner, 1 Dec 2026: a FAB menu from Attach over the conversation, over SPEC §4.4's tray); Back or a touch beside it closes it
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    // Selecting takes the composer's place: the menu goes with it
+    LaunchedEffect(selecting) { if (selecting) menuOpen = false }
+    BackHandler(enabled = menuOpen && !selecting) { menuOpen = false }
+    // The system's pickers and the camera app (SPEC §4.4): photos and videos (several), a contact, a file, a picture or a video taken now
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MmsPacking.MAX_ATTACHMENTS)) { uris -> model.attach(uris) }
+    // Gallery's picker when Gallery is there (owner, 1 Dec 2026: as in the rest of the family), the system's photo picker otherwise
+    val pickInGallery = rememberLauncherForActivityResult(PickInGallery()) { uris -> model.attach(uris) }
+    val galleryPicks = remember { PickInGallery.offered(context) }
+    val pickContact = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri -> uri?.let(model::attachContact) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { model.attach(listOf(it)) } }
+    var capture by rememberSaveable { mutableStateOf<Uri?>(null) }
+    // The camera app's original (with its EXIF, maybe a location) goes once its copy is prepared (review)
+    val takePicture = rememberLauncherForActivityResult(CapturePicture()) { ok ->
+        capture?.let { uri -> if (ok) model.attach(listOf(uri), "image/jpeg") { Capture.delete(context, uri) } else Capture.delete(context, uri) }
+        capture = null
+    }
+    val takeVideo = rememberLauncherForActivityResult(CaptureVideoWithLimit()) { ok ->
+        capture?.let { uri -> if (ok) model.attach(listOf(uri), "video/mp4") { Capture.delete(context, uri) } else Capture.delete(context, uri) }
+        capture = null
+    }
+    val canTakePicture = remember { Capture.offered(context, MediaStore.ACTION_IMAGE_CAPTURE) }
+    val canTakeVideo = remember { Capture.offered(context, MediaStore.ACTION_VIDEO_CAPTURE) }
+    val unreadable = stringResource(R.string.msg_attachment_unreadable)
+    val tooMany = stringResource(R.string.msg_too_many_attachments, MmsPacking.MAX_ATTACHMENTS)
+    val notSaved = stringResource(R.string.msg_mms_not_saved)
+    val tooLargeSaid = composer.tooLarge?.let { large ->
+        val limit = Formatter.formatShortFileSize(context, composer.limits.budget)
+        stringResource(if (large.kind == AttachmentKind.VIDEO) R.string.msg_video_too_large else R.string.msg_file_too_large, limit)
+    }
+    val tooLargeNow by rememberUpdatedState(tooLargeSaid)
+    LaunchedEffect(model) {
+        model.notes.collect { note ->
+            val text = when (note) {
+                ComposerNote.UNREADABLE -> unreadable
+                ComposerNote.TOO_LARGE -> tooLargeNow ?: return@collect
+                ComposerNote.TOO_MANY -> tooMany
+                ComposerNote.NOT_SAVED -> notSaved
+            }
+            snackbars.currentSnackbarData?.dismiss()
+            snackbars.showSnackbar(text, duration = SnackbarDuration.Short)
+        }
+    }
     val focusManager = LocalFocusManager.current
     var viewing by remember { mutableStateOf<MediaPage?>(null) }
     // The viewer's Details and Show in conversation: their message, read in full when it is older than the pages shown
@@ -182,6 +245,38 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
         onDelete(keys, if (keys.size == 1) deletedOne else deletedMany.format(keys.size))
     }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val imeInsets = WindowInsets.ime
+    val navigationInsets = WindowInsets.navigationBars
+    val full = attached.size + adding >= MmsPacking.MAX_ATTACHMENTS
+    val attachItems = listOfNotNull(
+        AttachItem(R.drawable.ic_photo_library, R.string.tray_photos) {
+            menuOpen = false
+            if (galleryPicks && runCatching { pickInGallery.launch(MmsPacking.MAX_ATTACHMENTS - attached.size - adding) }.isSuccess) return@AttachItem
+            pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        },
+        if (!canTakePicture) null else AttachItem(R.drawable.ic_photo_camera, R.string.tray_camera) {
+            menuOpen = false
+            Capture.file(context, "jpg")?.let { uri ->
+                capture = uri
+                runCatching { takePicture.launch(uri) }
+            }
+        },
+        if (!canTakeVideo) null else AttachItem(R.drawable.ic_videocam, R.string.tray_video) {
+            menuOpen = false
+            Capture.file(context, "mp4")?.let { uri ->
+                capture = uri
+                runCatching { takeVideo.launch(uri to composer.limits.budget) }
+            }
+        },
+        AttachItem(R.drawable.ic_contact_page, R.string.tray_contact) {
+            menuOpen = false
+            runCatching { pickContact.launch(null) }
+        },
+        AttachItem(R.drawable.ic_attach_file, R.string.tray_file) {
+            menuOpen = false
+            runCatching { pickFile.launch(arrayOf("*/*")) }
+        },
+    )
     CompositionLocalProvider(LocalMediaOrigins provides origins) {
     Box(Modifier.fillMaxSize()) {
     Column(
@@ -260,12 +355,13 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             } else {
 
                 val noAppForFile = stringResource(R.string.msg_no_app_for_file)
-                val mmsActions = remember(mmsStates, selecting, noAppForFile, context) {
+                val mmsActions = remember(mmsStates, sendStates, selecting, noAppForFile, context) {
                     val opened: (Boolean) -> Unit = { ok -> if (!ok) scope.launch { snackbars.showSnackbar(noAppForFile, duration = SnackbarDuration.Short) } }
                     // Copied off the main thread, the other app started on it from this activity
                     val open: (Attachment) -> Unit = { attachment -> scope.launch { opened(Attachments.open(context, attachment)) } }
                     MmsBubbleActions(
                         states = mmsStates,
+                        sendStates = sendStates,
                         selecting = selecting,
                         download = model::downloadMms,
                         open = open,
@@ -285,6 +381,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     bubbleWidth,
                     selected.mapTo(HashSet()) { it.key },
                     stillNoService,
+                    stillNoData,
                     onMoreNeeded = model::loadMore,
                     jumpTo = jump?.first,
                     onJumpNeedsAll = model::loadAll,
@@ -311,6 +408,11 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                                 model.retry(message.id)
                                 false
                             }
+                            // A failed MMS too, and one waiting for mobile data (as a waiting SMS)
+                            message.transport == Transport.MMS && message.retryable(sendStates[message.id]) -> {
+                                model.retryMms(message.id)
+                                false
+                            }
                             else -> true
                         }
                     },
@@ -323,6 +425,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             selecting -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                 SelectionToolbar(
                     selected,
+                    sendStates,
                     onCopy = {
                         copy(selected)
                         clearSelection()
@@ -333,7 +436,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     },
                     onDetails = { details = selected.singleOrNull() },
                     onRetry = {
-                        selected.singleOrNull()?.let { model.retry(it.id) }
+                        selected.singleOrNull()?.let(retry)
                         clearSelection()
                     },
                     onDelete = {
@@ -349,8 +452,44 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                 )
             }
             single != null && Addresses.kind(single) == AddressKind.NAME -> CantReplyNote(title)
-            state.canWrite -> Composer(model.field, composer, simState, onSend = { model.send() }, onChooseSim = model::chooseSim, onDismissSimAsk = model::dismissSimAsk)
+            state.canWrite -> {
+                Composer(
+                    model.field, composer, simState,
+                    attachments = attached,
+                    adding = adding,
+                    subject = model.subject,
+                    onFieldFocused = { menuOpen = false },
+                    onRemoveAttachment = model::removeAttachment,
+                    onKeyboardImages = { uris -> model.attach(uris) },
+                    onSend = {
+                        menuOpen = false
+                        model.send()
+                    },
+                    onChooseSim = model::chooseSim,
+                    onDismissSimAsk = model::dismissSimAsk,
+                )
+            }
         }
+    }
+    // The attachment menu over the conversation, its button on Attach's place in the composer's row: the menu's own 16 dp at the start and under its button taken off the composer's 12 dp, above the keyboard or the navigation bar as the composer
+    if (state.canWrite && !selecting) {
+        if (menuOpen) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menuOpen = false } })
+        AttachMenu(
+            open = menuOpen,
+            items = attachItems,
+            enabled = !full,
+            onToggle = {
+                // The keyboard stays: the menu opens over the conversation
+                menuOpen = !menuOpen
+            },
+            modifier = Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val reserve = maxOf(imeInsets.getBottom(this), navigationInsets.getBottom(this))
+                val x = (COMPOSER_INSET - FAB_MENU_INSET).roundToPx()
+                val below = reserve + (COMPOSER_INSET - FAB_MENU_INSET).roundToPx()
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(x, constraints.maxHeight - below - placeable.height) }
+            },
+        )
     }
     viewing?.let { start ->
         val media by model.media.collectAsStateWithLifecycle()
@@ -387,9 +526,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             state.addresses,
             state.people,
             simState.sims,
+            sendStates[message.id],
             meta = model::meta,
             onRetry = {
-                model.retry(message.id)
+                retry(message)
                 details = null
                 clearSelection()
             },
@@ -425,6 +565,7 @@ private fun Messages(
     bubbleWidth: Dp,
     selected: Set<String>,
     stillNoService: Set<Long>,
+    stillNoData: Set<Long>,
     onMoreNeeded: () -> Unit,
     jumpTo: String?,
     onJumpNeedsAll: () -> Unit,
@@ -492,7 +633,7 @@ private fun Messages(
                         bubbleWidth,
                         revealed = revealed == item.key,
                         selected = item.key in selected,
-                        stillNoService = item.message.transport == Transport.SMS && item.message.id in stillNoService,
+                        stillWaiting = if (item.message.transport == Transport.SMS) item.message.id in stillNoService else item.message.id in stillNoData,
                         onTap = { if (onTap(item.message)) revealed = item.key },
                         onLongPress = { onLongPress(item.message) },
                         onMessageNumber = onMessageNumber,
@@ -609,3 +750,9 @@ private fun CantReplyNote(name: String) {
 
 /** How close to the oldest message shown the next page is read. */
 private const val PREFETCH = 20
+
+/** The composer's distance from the start and the bottom ([Composer]'s padding). */
+private val COMPOSER_INSET = 12.dp
+
+/** M3's FAB menu keeps 16 dp at its start and under its button (`FloatingActionButtonMenu`). */
+private val FAB_MENU_INSET = 16.dp

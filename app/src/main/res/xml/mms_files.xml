@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The MMS PDUs the system's MmsService downloads into or sends from (cache/mms/), and attachments handed to another app to open (cache/shared/): each through a URI granted for one request only -->
+<!-- The MMS PDUs the system's MmsService downloads into or sends from (cache/mms/), attachments handed to another app to open (cache/shared/), the camera app's picture or video for a message (cache/capture/), and the attachments of messages being written (files/outgoing/, their previews): each through a URI granted for one request only -->
 <paths>
     <cache-path name="mms" path="mms/" />
     <cache-path name="shared" path="shared/" />
+    <cache-path name="capture" path="capture/" />
+    <files-path name="outgoing" path="outgoing/" />
 </paths>

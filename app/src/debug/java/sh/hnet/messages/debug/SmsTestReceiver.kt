@@ -45,7 +45,7 @@ class SmsTestReceiver : BroadcastReceiver() {
     }
 
     private fun mms(app: MessagesApplication, command: String, intent: Intent) {
-        PretendMmsc.install(app, app.mms)
+        PretendMmsc.install(app, app.mms, app.mmsSender)
         when (command) {
             "data" -> PretendMmsc.setAnswer(app, PretendMmsc.Answer.MESSAGE)
             "nodata" -> PretendMmsc.setAnswer(app, PretendMmsc.Answer.NO_DATA)

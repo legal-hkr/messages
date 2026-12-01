@@ -1,6 +1,8 @@
 package sh.hnet.messages.ui.conversation
 
 import android.app.Application
+import android.net.Uri
+import android.telephony.SubscriptionManager
 import android.util.Log
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -15,13 +17,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -35,6 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.contacts.Person
 import sh.hnet.messages.data.ConversationSim
@@ -42,13 +48,19 @@ import sh.hnet.messages.data.Conversations
 import sh.hnet.messages.data.Draft
 import sh.hnet.messages.data.MessageMeta
 import sh.hnet.messages.mms.MmsDownloads
+import sh.hnet.messages.mms.MmsSendState
+import sh.hnet.messages.mms.MmsSender
 import sh.hnet.messages.mms.MmsState
+import sh.hnet.messages.mms.OutgoingFiles
 import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.ConversationLayout
 import sh.hnet.messages.model.Counter
 import sh.hnet.messages.model.MediaPage
+import sh.hnet.messages.model.MmsLimits
+import sh.hnet.messages.model.MmsPacking
+import sh.hnet.messages.model.OutgoingAttachment
 import sh.hnet.messages.model.RememberedSim
 import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.model.Sim
@@ -56,6 +68,7 @@ import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.model.SimPick
 import sh.hnet.messages.model.SmsCounting
 import sh.hnet.messages.notify.MessageNotifications
+import sh.hnet.messages.phone.MobileData
 import sh.hnet.messages.phone.PhoneProblem
 import sh.hnet.messages.phone.PhoneProblems
 import sh.hnet.messages.phone.PhoneStateWatcher
@@ -117,7 +130,26 @@ data class SimState(
     val blocked: Boolean get() = problem == PhoneProblem.NO_SIM || problem == PhoneProblem.SIM_LOCKED
 }
 
-data class ComposerState(val counter: Counter? = null, val canSend: Boolean = false)
+/**
+ * What the composer shows and Send does.
+ *
+ * @param mms The message goes as MMS (SPEC §5.4.4): an attachment, a subject, or a text over the carrier's threshold
+ * @param mmsCount How many MMS it goes as: attachments that don't fit one are split (SPEC §5.4.6)
+ * @param tooLarge An attachment too large for any MMS: the composer rings it, Send says so instead of sending
+ * @param scaled Pictures were made smaller to fit
+ */
+data class ComposerState(
+    val counter: Counter? = null,
+    val canSend: Boolean = false,
+    val mms: Boolean = false,
+    val mmsCount: Int = 1,
+    val tooLarge: OutgoingAttachment? = null,
+    val scaled: Boolean = false,
+    val limits: MmsLimits = MmsLimits(),
+)
+
+/** What the composer says in a snackbar. */
+enum class ComposerNote { UNREADABLE, TOO_LARGE, TOO_MANY, NOT_SAVED }
 
 /**
  * A conversation (SPEC §5.3, §5.4): its messages, the newest [PAGE] first, 50 more each time the screen nears the oldest one shown, read again after every change of the messages or the contacts; and its composer – the field, its draft kept in the app's database (LOGIKA D7) when the screen is left, the counter, sending. While the screen is resumed its received messages are marked read and its notifications go.
@@ -140,6 +172,26 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
     /** The composer's text; its draft is put in once read. */
     val field = TextFieldState()
 
+    /** The MMS's subject (SPEC §5.4.7): its field shows by itself whenever the message is an MMS (owner, 1 Dec 2026), and a subject in it makes it one. */
+    val subject = TextFieldState()
+
+    /** The attachments of the message being written (SPEC §5.4.6), prepared; kept with the draft. */
+    val attachments = MutableStateFlow<List<OutgoingAttachment>>(emptyList())
+
+    /** Attachments being prepared (a picture made smaller takes a moment). */
+    private val preparing = MutableStateFlow(0)
+    val adding: StateFlow<Int> = preparing
+
+    /** The screen is gone: attachments still being prepared save the draft themselves when done. */
+    @Volatile
+    private var cleared = false
+
+    /** The carrier's limits for the conversation's SIM. */
+    private val limits = MutableStateFlow(MmsLimits())
+
+    /** What the composer says once (an attachment that couldn't be read, Send with one too large). */
+    val notes = MutableSharedFlow<ComposerNote>(extraBufferCapacity = 4)
+
     init {
         viewModelScope.launch {
             val draft = withContext(Dispatchers.IO) { runCatching { app.drafts.get(threadId) }.getOrNull() }
@@ -147,6 +199,9 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
                 if (known.isEmpty()) known = draft.recipients
                 // Typed meanwhile: what was typed wins
                 if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(draft.text)
+                draft.subject?.let { kept -> if (subject.text.isEmpty()) subject.setTextAndPlaceCursorAtEnd(kept) }
+                val kept = runCatching { Json.decodeFromString<List<OutgoingAttachment>>(draft.attachments) }.getOrNull().orEmpty()
+                if (kept.isNotEmpty()) attachments.update { kept + it }
             }
             // A link's text: into the field, after what is there (a draft isn't overwritten)
             app.pendingBodies.collect { bodies ->
@@ -196,14 +251,32 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         // Forgotten once the viewer has gone: a later opening must not start from an old list (review: wrong first page, or closed at once)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
 
-    val composer: StateFlow<ComposerState> = snapshotFlow { field.text.toString() }
-        .combine(app.preferences.sending) { text, settings ->
-            val outgoing = SmsCounting.outgoing(text, settings.withoutPolish, emergency = false)
-            ComposerState(
-                counter = if (text.isEmpty() || !settings.partCounter) null else SmsCounting.counter(text, SmsSender.length(outgoing), settings.withoutPolish),
-                canSend = text.isNotBlank(),
-            )
-        }
+    val composer: StateFlow<ComposerState> = combine(
+        snapshotFlow { field.text.toString() },
+        snapshotFlow { subject.text.toString() },
+        app.preferences.sending,
+        attachments,
+        limits,
+    ) { text, subjectText, settings, attached, limits ->
+        val outgoing = SmsCounting.outgoing(text, settings.withoutPolish, emergency = false)
+        val length = SmsSender.length(outgoing)
+        val mms = isMms(text, subjectText, attached, limits)
+        ComposerState(
+            counter = when {
+                !settings.partCounter -> null
+                // An MMS's ring: how full its last MMS is (owner, 1 Dec 2026), its number on the MMS badge
+                mms -> MmsPacking.counter(attached.map { it.size }, firstBytes(text, subjectText), limits.budget)
+                text.isEmpty() -> null
+                else -> SmsCounting.counter(text, length, settings.withoutPolish)
+            },
+            canSend = text.isNotBlank() || attached.isNotEmpty(),
+            mms = mms,
+            mmsCount = if (mms) packs(text, subjectText, attached, limits).size else 1,
+            tooLarge = attached.firstOrNull { it.tooLarge },
+            scaled = attached.any { it.scaled },
+            limits = limits,
+        )
+    }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerState())
 
@@ -270,6 +343,80 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
     }
 
     /** The user chose [chosen] for the conversation (the SIM menu): remembered; Send that asked for it then sends. */
+    init {
+        // The carrier's limits follow the conversation's SIM (the default one's until it is known)
+        viewModelScope.launch {
+            sim.map { it.current?.subId }.distinctUntilChanged().collectLatest { subId ->
+                limits.value = withContext(Dispatchers.IO) { OutgoingFiles.limits(app, Sims.real(subId ?: SubscriptionManager.getDefaultSmsSubscriptionId())) }
+            }
+        }
+    }
+
+    /** Mobile data off for the conversation's SIM: followed so what waits for it goes the moment it is back. */
+    private val mobileDataOff: StateFlow<Boolean> = sim.map { it.current?.subId }.distinctUntilChanged()
+        .flatMapLatest { subId -> MobileData.enabled(app, subId?.let(Sims::real)) }
+        .map { !it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    init {
+        // Mobile data back on while the conversation is open: what waits for it goes at once, not at the job's next try (review)
+        viewModelScope.launch {
+            mobileDataOff.drop(1).filter { !it }.collect {
+                app.appScope.launch(Dispatchers.IO) {
+                    runCatching { app.mmsSender.retryWaiting() }
+                    runCatching { app.mms.retryWaiting() }
+                }
+            }
+        }
+    }
+
+    /** Where each MMS being sent stands (sending, waiting for data, trying again), by its row: the bubbles' state lines. */
+    val mmsSendStates: StateFlow<Map<Long, MmsSendState>> = app.meta.observeSends()
+        .map { rows -> rows.mapNotNull { row -> row.key.removePrefix(MmsSender.KEY_PREFIX).toLongOrNull()?.let { id -> MmsSendState.entries.firstOrNull { it.name == row.failure }?.let { id to it } } }.toMap() }
+        .catch { emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** A failed MMS sent again (a tap on its bubble). */
+    /**
+     * An MMS sent again by hand: a failed one into the outbox again; one waiting for mobile data or another try at once (owner, 1 Dec 2026: as a waiting SMS). Always tried, mobile data off or not (the SIM's "MMS without mobile data" setting may let it go): when the system answers no data again, its bubble says so for a moment, as an SMS that finds no service.
+     */
+    fun retryMms(id: Long) {
+        val waiting = mmsSendStates.value.containsKey(id)
+        if (waiting) mmsRetried.update { it + id }
+        app.appScope.launch(Dispatchers.IO) {
+            if (waiting) app.mmsSender.sendNow(id) else app.mmsSender.retry(id)
+        }
+    }
+
+    /** MMS the user sent again here, until their try ends. */
+    private val mmsRetried = MutableStateFlow(emptySet<Long>())
+
+    private val noData = MutableStateFlow(emptySet<Long>())
+
+    /** MMS the user sent again here that found no mobile data again: their bubble says so in the error color for a moment, as [stillNoService]. */
+    val stillNoData: StateFlow<Set<Long>> = noData
+
+    private fun noticeNoData(id: Long) {
+        noData.update { it + id }
+        viewModelScope.launch {
+            delay(NOTICE_MS)
+            noData.update { it - id }
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            app.mmsSender.waits.filter { it in mmsRetried.value }.collect { id ->
+                mmsRetried.update { it - id }
+                noticeNoData(id)
+            }
+        }
+        // A try that ended otherwise (sent, failed: its state gone) is no longer the user's
+        viewModelScope.launch {
+            mmsSendStates.collect { states -> mmsRetried.update { retried -> retried.filterTo(HashSet()) { it in states } } }
+        }
+    }
+
     fun chooseSim(chosen: Sim) {
         val addresses = state.value.addresses
         val thenSend = askingSim.value
@@ -327,6 +474,11 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
     fun send(chosen: Int? = null) {
         val text = field.text.toString()
         val address = state.value.addresses.singleOrNull() ?: return
+        // From what the composer holds now, not its last computed state, which may lag a moment behind (review)
+        if (isMms(text, subject.text.toString(), attachments.value, limits.value)) {
+            sendMms(address, chosen)
+            return
+        }
         if (text.isBlank() || !Addresses.canReply(address)) return
         val simNow = sim.value
         // An emergency number never waits for a SIM to be chosen: the sender's choice without asking
@@ -348,6 +500,126 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
                 if (visible.value) app.visibleThread.value = sent
             }
         }
+    }
+
+    /**
+     * Sends what the composer holds as MMS (SPEC §5.4.4, §5.4.6): split into as many as the attachments need, the text and the subject with the first; asked for a SIM as an SMS is. An attachment too large for any MMS stops it, said in a snackbar.
+     */
+    private fun sendMms(address: String, chosen: Int?) {
+        val attachedNow = attachments.value
+        if (attachedNow.any { it.tooLarge }) {
+            notes.tryEmit(ComposerNote.TOO_LARGE)
+            return
+        }
+        if (!Addresses.canReply(address) || preparing.value > 0) return
+        if (field.text.isBlank() && attachedNow.isEmpty() && subject.text.isBlank()) return
+        val simNow = sim.value
+        if (chosen == null && simNow.known && simNow.sims.size >= 2 && simNow.current == null && !app.sender.isEmergency(address)) {
+            askingSim.value = true
+            return
+        }
+        val subId = chosen ?: simNow.current?.subId?.takeIf { simNow.known }
+        val rawText = field.text.toString()
+        val rawSubject = subject.text.toString()
+        val text = mmsText(rawText)
+        val subjectText = mmsSubject(rawSubject)
+        val attached = attachedNow
+        val packs = packs(rawText, rawSubject, attached, limits.value)
+        field.clearText()
+        subject.clearText()
+        attachments.value = emptyList()
+        val before = thread.value
+        val addresses = state.value.addresses
+        app.appScope.launch(Dispatchers.IO) {
+            runCatching { app.drafts.delete(before) }
+            // The thread asked for right before writing, as for an SMS: a conversation whose messages were all deleted lost its thread
+            val threadId = runCatching { app.store.threadFor(addresses.toSet()) }.getOrNull()
+            // What the provider refused goes back into the composer (or its draft), with its files: nothing is lost (review)
+            var keptText = ""
+            var keptSubject: String? = null
+            val kept = ArrayList<OutgoingAttachment>()
+            packs.forEachIndexed { index, pack ->
+                val first = index == 0
+                val items = pack.map { attached[it] }
+                val sent = threadId != null && app.mmsSender.send(threadId, addresses, if (first) text else "", if (first) subjectText else null, items, subId) != null
+                if (sent) {
+                    items.forEach { OutgoingFiles.remove(app, it) }
+                } else {
+                    if (first) {
+                        keptText = rawText
+                        keptSubject = subjectText
+                    }
+                    kept += items
+                }
+            }
+            // The conversation follows a new thread first, so a draft of what came back is saved where it now is
+            if (threadId != null && threadId != thread.value) {
+                thread.value = threadId
+                if (visible.value) app.visibleThread.value = threadId
+            }
+            if (keptText.isNotEmpty() || keptSubject != null || kept.isNotEmpty()) {
+                notes.tryEmit(ComposerNote.NOT_SAVED)
+                withContext(Dispatchers.Main) {
+                    // Merged with anything typed meanwhile, never over it (review)
+                    if (keptText.isNotBlank()) {
+                        val now = field.text.toString()
+                        field.setTextAndPlaceCursorAtEnd(if (now.isBlank()) keptText else keptText.trimEnd() + "\n" + now)
+                    }
+                    keptSubject?.let { if (subject.text.isEmpty()) subject.setTextAndPlaceCursorAtEnd(it) }
+                    attachments.update { kept + it }
+                    // Kept at once as the draft: the screen may already be gone, or the process may end
+                    saveDraft()
+                }
+            }
+        }
+    }
+
+    /** Pictures, videos and files from the photo picker, the file picker, the camera or the keyboard, prepared for an MMS; at most [MmsPacking.MAX_ATTACHMENTS] in all. */
+    fun attach(uris: List<Uri>, type: String? = null, then: () -> Unit = {}) {
+        val room = MmsPacking.MAX_ATTACHMENTS - attachments.value.size - preparing.value
+        val taken = uris.take(room.coerceAtLeast(0))
+        // More than fit (the photo picker always allows 10): said, not dropped silently
+        if (taken.size < uris.size) notes.tryEmit(ComposerNote.TOO_MANY)
+        if (taken.isEmpty()) {
+            then()
+            return
+        }
+        val folder = thread.value
+        val now = limits.value
+        prepare(taken.size, then) { taken.mapNotNull { uri -> OutgoingFiles.add(app, folder, uri, now, type).also { if (it == null) notes.tryEmit(ComposerNote.UNREADABLE) } } }
+    }
+
+    /** A contact chosen in the contact picker, as its vCard. */
+    fun attachContact(contact: Uri) {
+        if (attachments.value.size + preparing.value >= MmsPacking.MAX_ATTACHMENTS) return
+        val folder = thread.value
+        val now = limits.value
+        prepare(1) { listOfNotNull(OutgoingFiles.addContact(app, folder, contact, now).also { if (it == null) notes.tryEmit(ComposerNote.UNREADABLE) }) }
+    }
+
+    /** Prepares attachments in the app's scope: Back right after picking doesn't lose them – the draft is saved again once they are there (review). [then] after, whatever came of it. */
+    private fun prepare(count: Int, then: () -> Unit = {}, work: () -> List<OutgoingAttachment>) {
+        preparing.update { it + count }
+        app.appScope.launch(Dispatchers.IO) {
+            try {
+                val added = work()
+                withContext(Dispatchers.Main) {
+                    attachments.update { it + added }
+                    // The screen left (or about to): the draft has them too
+                    if (cleared || !visible.value) saveDraft()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't prepare an attachment: ${e.javaClass.simpleName}")
+            } finally {
+                preparing.update { it - count }
+                runCatching { then() }
+            }
+        }
+    }
+
+    fun removeAttachment(attachment: OutgoingAttachment) {
+        attachments.update { it - attachment }
+        app.appScope.launch(Dispatchers.IO) { OutgoingFiles.remove(app, attachment) }
     }
 
     /** Where each MMS not downloaded yet stands (downloading, waiting for data, failed, expired), by its row: the bubbles' states (SPEC §4.7). */
@@ -429,9 +701,16 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         val text = field.text.toString()
         val threadId = thread.value
         val recipients = known
+        // A subject shown but left empty isn't kept: it would come back as an empty field that never goes (review)
+        val subjectText = subject.text.toString().takeIf { it.isNotBlank() }
+        val attached = attachments.value
         app.appScope.launch(Dispatchers.IO) {
             runCatching {
-                if (text.isBlank()) app.drafts.delete(threadId) else app.drafts.put(Draft.of(threadId, text, recipients))
+                if (text.isBlank() && subjectText.isNullOrBlank() && attached.isEmpty()) {
+                    app.drafts.delete(threadId)
+                } else {
+                    app.drafts.put(Draft.of(threadId, text, recipients, subjectText, if (attached.isEmpty()) "" else Json.encodeToString(attached)))
+                }
             }
         }
     }
@@ -453,7 +732,10 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         }
     }
 
-    override fun onCleared() = release()
+    override fun onCleared() {
+        cleared = true
+        release()
+    }
 
     companion object {
         /** The SIM row before the conversation's addresses are known. */
@@ -466,3 +748,21 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         private const val NOTICE_MS = 3_000L
     }
 }
+
+/** The text as an MMS carries it. */
+private fun mmsText(text: String): String = text.trim()
+
+/** The subject as an MMS carries it: not blank, else none. */
+private fun mmsSubject(subject: String): String? = subject.trim().takeIf { it.isNotEmpty() }
+
+/** Whether what the composer holds goes as MMS (SPEC §5.4.4): an attachment, a subject, or more parts than the carrier wants as SMS. */
+private fun isMms(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): Boolean =
+    attached.isNotEmpty() || mmsSubject(subject) != null || (limits.textThreshold > 0 && text.isNotEmpty() && SmsSender.length(text).parts > limits.textThreshold)
+
+/** The MMS what the composer holds goes as – one function for the composer's count and for Send (review: they differed at the edge). */
+private fun packs(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): List<List<Int>> =
+    MmsPacking.pack(attached.map { it.size }, firstBytes(text, subject), limits.budget)
+
+/** What the text and the subject take in the first MMS. */
+private fun firstBytes(text: String, subject: String): Long =
+    mmsText(text).toByteArray(Charsets.UTF_8).size.toLong() + (mmsSubject(subject)?.toByteArray(Charsets.UTF_8)?.size ?: 0)

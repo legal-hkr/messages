@@ -10,7 +10,7 @@ import sh.hnet.messages.MessagesApplication
 class PretendMmscStart : ContentProvider() {
     override fun onCreate(): Boolean {
         val app = context?.applicationContext as? MessagesApplication ?: return true
-        PretendMmsc.restore(app, app.mms)
+        PretendMmsc.restore(app, app.mms, app.mmsSender)
         return true
     }
 

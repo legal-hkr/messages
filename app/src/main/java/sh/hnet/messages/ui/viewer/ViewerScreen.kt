@@ -183,8 +183,8 @@ fun ViewerHost(start: MediaPage, pages: List<MediaPage>?, actions: ViewerActions
         decoded[page.partId]?.let { return it }
         return when {
             page.video -> ViewerFrames.load(context, page.partId, size)?.asImageBitmap()
-            // An animation would be decoded whole only to be dropped: it fades in instead
-            ViewerPictures.mayAnimate(page.contentType) -> null
+            // An animation flies as its first frame (Gallery: as its tile's still), then moves in the viewer
+            ViewerPictures.mayAnimate(page.contentType) -> ViewerPictures.firstFrame(context, page.partId, longSide)
             else -> (ViewerPictures.screen(context, page.partId, page.contentType, longSide) as? Picture.Still)?.image
         }
     }

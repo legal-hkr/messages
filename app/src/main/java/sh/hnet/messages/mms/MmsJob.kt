@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import sh.hnet.messages.MessagesApplication
 
 /**
- * MMS downloads that wait (LOGIKA §8, SPEC §5.8): for mobile data, or for another try after the carrier was unreachable. Run after a delay that grows with the tries, with no network condition: JobScheduler weighs only the default network (Wi-Fi at home), while MmsService brings up the carrier's MMS connection itself, so a cellular condition would never be met on Wi-Fi. Each run tries every waiting MMS again; failures schedule it again. Two ids taken in turn, as [sh.hnet.messages.sms.QueueJob]: a run that is ending still holds its id. Not kept over a restart of the phone: the app's next start (any message, opening it) schedules it.
+ * MMS downloads and sends that wait (LOGIKA §8, SPEC §5.8): for mobile data, or for another try after the carrier was unreachable. Run after a delay that grows with the tries, with no network condition: JobScheduler weighs only the default network (Wi-Fi at home), while MmsService brings up the carrier's MMS connection itself, so a cellular condition would never be met on Wi-Fi. Each run tries every waiting MMS again; failures schedule it again. Two ids taken in turn, as [sh.hnet.messages.sms.QueueJob]: a run that is ending still holds its id. Not kept over a restart of the phone: the app's next start (any message, opening it) schedules it.
  */
 class MmsJob : JobService() {
     private var work: Job? = null
@@ -22,6 +22,7 @@ class MmsJob : JobService() {
         work = app.appScope.launch(Dispatchers.IO) {
             try {
                 app.mms.retryWaiting()
+                app.mmsSender.retryWaiting()
             } catch (_: Exception) {
                 // retryWaiting schedules the next run itself when an MMS couldn't be tried
             } finally {

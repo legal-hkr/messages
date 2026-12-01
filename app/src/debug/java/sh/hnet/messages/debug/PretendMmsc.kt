@@ -12,6 +12,7 @@ import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
 import sh.hnet.messages.mms.MmsDownloads
+import sh.hnet.messages.mms.MmsSender
 import sh.hnet.messages.mms.pdu.CharacterSets
 import sh.hnet.messages.mms.pdu.EncodedStringValue
 import sh.hnet.messages.mms.pdu.PduBody
@@ -19,6 +20,7 @@ import sh.hnet.messages.mms.pdu.PduComposer
 import sh.hnet.messages.mms.pdu.PduHeaders
 import sh.hnet.messages.mms.pdu.PduPart
 import sh.hnet.messages.mms.pdu.SendReq
+import sh.hnet.messages.phone.MobileData
 
 /**
  * The debug build's pretend MMSC (`tools/sms-test.sh mms …`): the emulator has no carrier's MMS server, so an MMS notification is made here and handed to the app's receiving as the WAP push would, and its download answered as [MmsDownloads.pretendServer] – a picture with a big code and a text, or no data, or "no longer there". Once used it stays on, with its messages and answer kept in the app's files, so a try again in a new process (the job) still gets it ([PretendMmscStart]). The real path from the system's MmsService on is the phone's.
@@ -35,11 +37,23 @@ object PretendMmsc {
 
     fun setAnswer(context: Context, answer: Answer) = prefs(context).edit { putString(ANSWER, answer.name) }
 
-    /** Installs the pretend MMSC, and keeps it on for the next processes. */
-    fun install(context: Context, downloads: MmsDownloads) {
+    /**
+     * How it answers now: as set, but "no data" whenever the emulator's mobile data is off (`adb shell svc data disable`), as the system's MmsService answers on a phone without the SIM's "MMS without mobile data" setting.
+     */
+    private fun answerNow(context: Context): Answer = if (!MobileData.isOn(context, null)) Answer.NO_DATA else answer(context)
+
+    /** Installs the pretend MMSC, and keeps it on for the next processes: it answers downloads and, as the same answer says, sends (the message → sent, no data → waiting, gone → failed). */
+    fun install(context: Context, downloads: MmsDownloads, sender: MmsSender) {
         prefs(context).edit { putBoolean(ON, true) }
+        sender.pretendServer = {
+            when (answerNow(context)) {
+                Answer.MESSAGE -> MmsDownloads.PretendAnswer(Activity.RESULT_OK, sendConf())
+                Answer.NO_DATA -> MmsDownloads.PretendAnswer(SmsManager.MMS_ERROR_DATA_DISABLED)
+                Answer.GONE -> MmsDownloads.PretendAnswer(SmsManager.MMS_ERROR_UNSPECIFIED)
+            }
+        }
         downloads.pretendServer = { location ->
-            when (answer(context)) {
+            when (answerNow(context)) {
                 Answer.MESSAGE -> held(context, location)?.let { MmsDownloads.PretendAnswer(Activity.RESULT_OK, it) }
                 Answer.NO_DATA -> MmsDownloads.PretendAnswer(SmsManager.MMS_ERROR_DATA_DISABLED)
                 Answer.GONE -> MmsDownloads.PretendAnswer(SmsManager.MMS_ERROR_HTTP_FAILURE, httpStatus = 404)
@@ -48,8 +62,23 @@ object PretendMmsc {
     }
 
     /** At a process's start: on again when it was used before. */
-    fun restore(context: Context, downloads: MmsDownloads) {
-        if (prefs(context).getBoolean(ON, false)) install(context, downloads)
+    fun restore(context: Context, downloads: MmsDownloads, sender: MmsSender) {
+        if (prefs(context).getBoolean(ON, false)) install(context, downloads, sender)
+    }
+
+    /** An M-Send.conf as a carrier answers a sent MMS: OK, with a Message-ID. */
+    private fun sendConf(): ByteArray {
+        val out = ByteArrayOutputStream()
+        fun text(value: String) {
+            out.write(value.toByteArray(Charsets.ISO_8859_1))
+            out.write(0)
+        }
+        out.write(0x8C); out.write(PduHeaders.MESSAGE_TYPE_SEND_CONF)
+        out.write(0x98); text("T" + System.currentTimeMillis().toString(16))
+        out.write(0x8D); out.write(0x80 or PduHeaders.MMS_VERSION_1_2)
+        out.write(0x92); out.write(PduHeaders.RESPONSE_STATUS_OK)
+        out.write(0x8B); text("pretend-" + System.nanoTime().toString(16))
+        return out.toByteArray()
     }
 
     private fun held(context: Context, location: String): ByteArray? = File(dir(context), location.substringAfterLast('/') + ".pdu").takeIf { it.exists() }?.readBytes()

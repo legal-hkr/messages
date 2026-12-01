@@ -25,6 +25,15 @@
 
     <!-- The apps handed things: Dialer, Contacts, the browser, mail and maps (package visibility) -->
     <queries>
+        <!-- Photos picked in the family's Gallery when it is there (its picker, as in the rest of the family) -->
+        <package android:name="sh.hnet.gallery" />
+        <!-- The tray's Camera and Video: shown only when an app takes the picture or the video (SPEC §4.4) -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />

@@ -2,6 +2,7 @@ package sh.hnet.messages.data
 
 import android.content.Context
 import androidx.room3.AutoMigration
+import androidx.room3.ColumnInfo
 import androidx.room3.Dao
 import androidx.room3.Database
 import androidx.room3.Entity
@@ -18,12 +19,22 @@ import sh.hnet.messages.model.Addresses
  * A conversation's unsent text (LOGIKA §3.3, D7): kept here, not as the provider's draft, whose triggers would move the thread to the top with "now" in every messaging app.
  */
 @Entity(tableName = "draft")
-data class Draft(@PrimaryKey val threadId: Long, val text: String, val updatedAt: Long, val addresses: String = "") {
+data class Draft(
+    @PrimaryKey val threadId: Long,
+    val text: String,
+    val updatedAt: Long,
+    val addresses: String = "",
+    /** The MMS's subject, when one was added (version 3). */
+    val subject: String? = null,
+    /** The attachments (version 3): [sh.hnet.messages.model.OutgoingAttachment]s as JSON, their files in the conversation's folder of attachments. */
+    @ColumnInfo(defaultValue = "") val attachments: String = "",
+) {
     /** The conversation's participants, kept with the draft: the provider removes a thread without messages (its draft-only thread too), and they find it again. */
     val recipients: List<String> get() = addresses.split('\n').filter { it.isNotBlank() }
 
     companion object {
-        fun of(threadId: Long, text: String, recipients: List<String>) = Draft(threadId, text, System.currentTimeMillis(), recipients.joinToString("\n"))
+        fun of(threadId: Long, text: String, recipients: List<String>, subject: String? = null, attachments: String = "") =
+            Draft(threadId, text, System.currentTimeMillis(), recipients.joinToString("\n"), subject, attachments)
     }
 }
 
@@ -53,6 +64,9 @@ interface DraftDao {
 
     @Query("SELECT * FROM draft WHERE threadId = :threadId")
     suspend fun get(threadId: Long): Draft?
+
+    @Query("SELECT * FROM draft")
+    suspend fun all(): List<Draft>
 
     @Upsert
     suspend fun put(draft: Draft)
@@ -90,6 +104,10 @@ interface MessageMetaDao {
     /** The states of received MMS not downloaded yet (`mms-download:<row>`, [sh.hnet.messages.mms.MmsDownloads.KEY_PREFIX]), for their bubbles. */
     @Query("SELECT * FROM message_meta WHERE `key` LIKE 'mms-download:%'")
     fun observeMms(): Flow<List<MessageMeta>>
+
+    /** The states of MMS being sent (`mms-send:<row>`, [sh.hnet.messages.mms.MmsSender.KEY_PREFIX]), for their bubbles. */
+    @Query("SELECT * FROM message_meta WHERE `key` LIKE 'mms-send:%'")
+    fun observeSends(): Flow<List<MessageMeta>>
 }
 
 /**
@@ -125,8 +143,8 @@ interface ConversationSimDao {
     suspend fun deleteAll()
 }
 
-/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs. */
-@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
+/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments. */
+@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class], version = 3, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun drafts(): DraftDao
 

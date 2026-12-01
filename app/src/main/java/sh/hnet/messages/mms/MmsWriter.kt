@@ -6,13 +6,19 @@ import android.content.Context
 import android.provider.Telephony
 import android.telephony.PhoneNumberUtils
 import androidx.core.net.toUri
+import java.io.File
 import sh.hnet.messages.mms.pdu.CharacterSets
 import sh.hnet.messages.mms.pdu.ContentType
 import sh.hnet.messages.mms.pdu.EncodedStringValue
 import sh.hnet.messages.mms.pdu.NotificationInd
+import sh.hnet.messages.mms.pdu.PduBody
 import sh.hnet.messages.mms.pdu.PduHeaders
 import sh.hnet.messages.mms.pdu.PduPart
 import sh.hnet.messages.mms.pdu.RetrieveConf
+import sh.hnet.messages.mms.pdu.SendReq
+import sh.hnet.messages.model.AttachmentKind
+import sh.hnet.messages.model.OutgoingAttachment
+import sh.hnet.messages.model.PolishLetters
 
 /**
  * A received MMS not downloaded yet, as its notification row keeps it: where the carrier holds it, its transaction, the SIM it came on, its expiry (milliseconds; 0 unknown), thread and arrival (seconds, the provider's unit).
@@ -120,6 +126,179 @@ class MmsWriter(private val context: Context) {
         return id to threadId
     }
 
+    /**
+     * Writes an MMS to send to the outbox of [threadId] (LOGIKA §8: the default messaging app writes what it sends): addressed To each of [recipients], with [subject], a layout (SMIL, as AOSP Messaging: phones without one show the parts as files), the [text] and the [attachments] (each with its prepared file), on [subId], dated [date] (milliseconds). Returns its row. Throws when the provider refuses it; a half-written one is removed.
+     */
+    fun insertOutgoing(threadId: Long, recipients: List<String>, subject: String?, text: String, attachments: List<Pair<OutgoingAttachment, File>>, subId: Int, date: Long): Long {
+        val parts = outgoingParts(text, attachments)
+        val values = ContentValues().apply {
+            put(Telephony.Mms.THREAD_ID, threadId)
+            put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_OUTBOX)
+            put(Telephony.Mms.MESSAGE_TYPE, PduHeaders.MESSAGE_TYPE_SEND_REQ)
+            put(Telephony.Mms.DATE, date / 1000)
+            put(Telephony.Mms.MMS_VERSION, PduHeaders.CURRENT_MMS_VERSION)
+            put(Telephony.Mms.CONTENT_TYPE, ContentType.MMS_MULTIPART_RELATED)
+            put(Telephony.Mms.MESSAGE_CLASS, PduHeaders.MESSAGE_CLASS_PERSONAL_STR)
+            put(Telephony.Mms.PRIORITY, PduHeaders.PRIORITY_NORMAL)
+            put(Telephony.Mms.DELIVERY_REPORT, PduHeaders.VALUE_NO)
+            put(Telephony.Mms.READ_REPORT, PduHeaders.VALUE_NO)
+            put(Telephony.Mms.EXPIRY, EXPIRY_SECONDS)
+            subject?.takeIf { it.isNotBlank() }?.let {
+                put(Telephony.Mms.SUBJECT, isoString(EncodedStringValue(CharacterSets.UTF_8, it)))
+                put(Telephony.Mms.SUBJECT_CHARSET, CharacterSets.UTF_8)
+            }
+            put(Telephony.Mms.MESSAGE_SIZE, parts.sumOf { it.data?.size ?: 0 }.toLong())
+            put(Telephony.Mms.TEXT_ONLY, if (attachments.isEmpty()) 1 else 0)
+            put(Telephony.Mms.READ, 1)
+            put(Telephony.Mms.SEEN, 1)
+            put(Telephony.Mms.SUBSCRIPTION_ID, subId)
+        }
+        val uri = resolver.insert(Telephony.Mms.Outbox.CONTENT_URI, values) ?: throw IllegalStateException("message refused")
+        val id = ContentUris.parseId(uri)
+        try {
+            insertAddress(id, PduHeaders.FROM_INSERT_ADDRESS_TOKEN_STR, PduHeaders.FROM, CharacterSets.UTF_8, required = true)
+            recipients.forEach { insertAddress(id, it, PduHeaders.TO, CharacterSets.UTF_8, required = true) }
+            parts.forEach { insertPart(id, it) }
+        } catch (e: Exception) {
+            // Half written: removed; if even that fails, out of the outbox, so nothing ever sends it (its content is back in the composer)
+            val removed = runCatching { resolver.delete(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id), null, null) > 0 }.getOrDefault(false)
+            if (!removed) runCatching { moveOutgoing(id, Telephony.Mms.MESSAGE_BOX_OUTBOX, Telephony.Mms.MESSAGE_BOX_FAILED) }
+            throw e
+        }
+        return id
+    }
+
+    /**
+     * The outgoing MMS [id] as the carrier gets it (M-Send.req): read back from the provider – its recipients, subject and parts –, so a retry, or a try after the process ended, sends what the bubble shows. Null when the row is gone or not one to send.
+     */
+    fun sendReq(id: Long): SendReq? {
+        val recipients = ArrayList<String>()
+        resolver.query("content://mms/$id/addr".toUri(), arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE), null, null, null)?.use { c ->
+            while (c.moveToNext()) if (c.getInt(1) == PduHeaders.TO) c.getString(0)?.takeIf { it.isNotBlank() }?.let(recipients::add)
+        }
+        if (recipients.isEmpty()) return null
+        var subject: EncodedStringValue? = null
+        // The row read on its own: a message without a subject (its column empty) is still one to send (review: every MMS without one failed)
+        val row = resolver.query(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id), arrayOf(Telephony.Mms.SUBJECT, Telephony.Mms.SUBJECT_CHARSET), null, null, null) ?: return null
+        row.use { c ->
+            if (!c.moveToFirst()) return null
+            val stored = c.getString(0)
+            if (stored != null) subject = EncodedStringValue(c.getInt(1).takeIf { it != 0 } ?: CharacterSets.UTF_8, stored.toByteArray(Charsets.ISO_8859_1))
+        }
+        val body = PduBody()
+        resolver.query("content://mms/$id/part".toUri(), PART_COLUMNS, null, null, "${Telephony.Mms.Part.SEQ} ASC, ${Telephony.Mms.Part._ID} ASC")?.use { c ->
+            while (c.moveToNext()) {
+                val partId = c.getLong(0)
+                val type = c.getString(1) ?: continue
+                val part = PduPart().apply {
+                    contentType = type.toByteArray(Charsets.ISO_8859_1)
+                    c.getString(2)?.let { name = it.toByteArray(Charsets.UTF_8) }
+                    c.getString(3)?.let { contentLocation = it.toByteArray(Charsets.ISO_8859_1) }
+                    c.getString(4)?.let { contentId = it.toByteArray(Charsets.ISO_8859_1) }
+                    if (!c.isNull(5)) charset = c.getInt(5)
+                    data = if (type == ContentType.TEXT_PLAIN || type == ContentType.APP_SMIL) {
+                        c.getString(6).orEmpty().toByteArray(Charsets.UTF_8)
+                    } else {
+                        resolver.openInputStream(ContentUris.withAppendedId("content://mms/part".toUri(), partId))?.use { it.readBytes() } ?: return null
+                    }
+                }
+                // The layout first, as AOSP Messaging sends it
+                if (type == ContentType.APP_SMIL) body.addPart(0, part) else body.addPart(part)
+            }
+        }
+        return SendReq().apply {
+            recipients.forEach { addTo(EncodedStringValue(it)) }
+            subject?.let { this.subject = it }
+            date = System.currentTimeMillis() / 1000
+            messageClass = PduHeaders.MESSAGE_CLASS_PERSONAL_STR.toByteArray(Charsets.ISO_8859_1)
+            expiry = EXPIRY_SECONDS
+            priority = PduHeaders.PRIORITY_NORMAL
+            deliveryReport = PduHeaders.VALUE_NO
+            readReport = PduHeaders.VALUE_NO
+            this.body = body
+            messageSize = (0 until body.partsNum).sumOf { body.getPart(it).data?.size ?: 0 }.toLong()
+        }
+    }
+
+    /** The outgoing MMS [id] moved to [box] (sent or failed, or back to the outbox for a retry); with the carrier's Message-ID once sent. False when it was no longer where it was expected ([from]). */
+    fun moveOutgoing(id: Long, from: Int, box: Int, messageId: String? = null): Boolean = moveOutgoing(id, listOf(from), box, messageId)
+
+    /** As above, from any of [from]. */
+    fun moveOutgoing(id: Long, from: List<Int>, box: Int, messageId: String? = null): Boolean {
+        val values = ContentValues().apply {
+            put(Telephony.Mms.MESSAGE_BOX, box)
+            messageId?.let { put(Telephony.Mms.MESSAGE_ID, it) }
+        }
+        return resolver.update(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id), values, "${Telephony.Mms.MESSAGE_BOX} IN (${from.joinToString(",")})", null) > 0
+    }
+
+    /** An MMS in the outbox: its row, thread, SIM, and when it was written (milliseconds). */
+    data class OutboxRow(val id: Long, val threadId: Long, val subId: Int, val date: Long)
+
+    /** Every MMS in the outbox, oldest first. */
+    fun outbox(): List<OutboxRow> =
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.SUBSCRIPTION_ID, Telephony.Mms.DATE), "${Telephony.Mms.MESSAGE_BOX} = ${Telephony.Mms.MESSAGE_BOX_OUTBOX} AND ${Telephony.Mms.MESSAGE_TYPE} = ${PduHeaders.MESSAGE_TYPE_SEND_REQ}", null, "${Telephony.Mms.DATE} ASC")?.use { c ->
+            buildList { while (c.moveToNext()) add(OutboxRow(c.getLong(0), c.getLong(1), c.getInt(2), c.getLong(3) * 1000)) }
+        }.orEmpty()
+
+    /** An outgoing MMS's thread, SIM and box; null when it is gone. */
+    data class OutgoingRow(val threadId: Long, val subId: Int, val box: Int)
+
+    fun outgoingRow(id: Long): OutgoingRow? =
+        resolver.query(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, id), arrayOf(Telephony.Mms.THREAD_ID, Telephony.Mms.SUBSCRIPTION_ID, Telephony.Mms.MESSAGE_BOX), null, null, null)?.use { c ->
+            if (c.moveToFirst()) OutgoingRow(c.getLong(0), c.getInt(1), c.getInt(2)) else null
+        }
+
+    /** Whether outgoing MMS [id] is still in the outbox (not sent, failed or deleted meanwhile). */
+    fun inOutbox(id: Long): Boolean = outgoingRow(id)?.box == Telephony.Mms.MESSAGE_BOX_OUTBOX
+
+    /** The text part, the attachments and their layout, as they are written and sent. */
+    private fun outgoingParts(text: String, attachments: List<Pair<OutgoingAttachment, File>>): List<PduPart> {
+        val parts = ArrayList<PduPart>()
+        val slides = StringBuilder()
+        attachments.forEachIndexed { index, (attachment, file) ->
+            val extension = attachment.name.substringAfterLast('.', "").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(5)
+            // ASCII locations: the layout refers to them, and some phones read nothing else; the sender's name in the part's name
+            val location = "${attachment.kind.name.lowercase()}${index}${if (extension.isEmpty()) "" else ".$extension"}"
+            parts += PduPart().apply {
+                // A text file goes as a file: as text/plain it would be taken (here and by the recipient) for the message's own text
+                val type = if (attachment.contentType.startsWith("text/plain")) OCTET_STREAM else attachment.contentType
+                contentType = type.toByteArray(Charsets.ISO_8859_1)
+                contentLocation = location.toByteArray(Charsets.ISO_8859_1)
+                contentId = "<$location>".toByteArray(Charsets.ISO_8859_1)
+                // The name in ASCII (Polish letters without their marks, anything else "_"): a Text-string other phones and carriers read as such
+                name = PolishLetters.plain(attachment.name).map { if (it.code in 0x20..0x7E) it else '_' }.joinToString("").toByteArray(Charsets.ISO_8859_1)
+                data = file.readBytes()
+            }
+            val element = when (attachment.kind) {
+                AttachmentKind.PHOTO -> "<img src=\"$location\" region=\"Image\"/>"
+                AttachmentKind.VIDEO -> "<video src=\"$location\" region=\"Image\"/>"
+                AttachmentKind.AUDIO -> "<audio src=\"$location\"/>"
+                else -> "<ref src=\"$location\"/>"
+            }
+            val words = if (index == 0 && text.isNotEmpty()) "<text src=\"$TEXT_LOCATION\" region=\"Text\"/>" else ""
+            slides.append("<par dur=\"5000ms\">").append(element).append(words).append("</par>")
+        }
+        if (attachments.isEmpty() && text.isNotEmpty()) slides.append("<par dur=\"5000ms\"><text src=\"$TEXT_LOCATION\" region=\"Text\"/></par>")
+        if (text.isNotEmpty()) {
+            parts.add(0, PduPart().apply {
+                contentType = ContentType.TEXT_PLAIN.toByteArray(Charsets.ISO_8859_1)
+                charset = CharacterSets.UTF_8
+                contentLocation = TEXT_LOCATION.toByteArray(Charsets.ISO_8859_1)
+                contentId = "<$TEXT_LOCATION>".toByteArray(Charsets.ISO_8859_1)
+                data = text.toByteArray(Charsets.UTF_8)
+            })
+        }
+        val smil = "<smil><head><layout><root-layout/><region id=\"Image\" fit=\"meet\" top=\"0\" left=\"0\" height=\"80%\" width=\"100%\"/><region id=\"Text\" fit=\"scroll\" top=\"80%\" left=\"0\" height=\"20%\" width=\"100%\"/></layout></head><body>$slides</body></smil>"
+        parts.add(0, PduPart().apply {
+            contentType = ContentType.APP_SMIL.toByteArray(Charsets.ISO_8859_1)
+            contentLocation = SMIL_LOCATION.toByteArray(Charsets.ISO_8859_1)
+            contentId = "<$SMIL_LOCATION>".toByteArray(Charsets.ISO_8859_1)
+            data = smil.toByteArray(Charsets.UTF_8)
+        })
+        return parts
+    }
+
     /** The notification row [id], while it is one. */
     fun pending(id: Long): PendingRow? = query("${Telephony.Mms._ID} = ? AND ${Telephony.Mms.MESSAGE_TYPE} = ${PduHeaders.MESSAGE_TYPE_NOTIFICATION_IND}", id.toString()).firstOrNull()
 
@@ -164,14 +343,16 @@ class MmsWriter(private val context: Context) {
         }.orEmpty()
     }
 
-    private fun insertAddress(id: Long, address: String, type: Int, charset: Int?) {
+    private fun insertAddress(id: Long, address: String, type: Int, charset: Int?, required: Boolean = false) {
         if (address.isEmpty()) return
         val values = ContentValues().apply {
             put(Telephony.Mms.Addr.ADDRESS, address)
             put(Telephony.Mms.Addr.TYPE, type)
             put(Telephony.Mms.Addr.CHARSET, charset ?: CharacterSets.DEFAULT_CHARSET)
         }
-        resolver.insert("content://mms/$id/addr".toUri(), values)
+        val written = resolver.insert("content://mms/$id/addr".toUri(), values)
+        // An outgoing message without its recipient could never go
+        if (written == null && required) throw IllegalStateException("address refused")
     }
 
     /** One part: its headers in the row, a text or SMIL part's text in it too, any other data in the part's own file. */
@@ -223,6 +404,17 @@ class MmsWriter(private val context: Context) {
         private const val UNKNOWN = "Unknown"
 
         private const val INSERT_ADDRESS_TOKEN = "insert-address-token"
+
+        private const val TEXT_LOCATION = "text.txt"
+        private const val SMIL_LOCATION = "smil.xml"
+
+        /** How long the carrier keeps a sent MMS for its recipient: a week, as AOSP Messaging asks. */
+        private const val EXPIRY_SECONDS = 7 * 24 * 60 * 60L
+
+        private val PART_COLUMNS = arrayOf(
+            Telephony.Mms.Part._ID, Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.NAME, Telephony.Mms.Part.CONTENT_LOCATION,
+            Telephony.Mms.Part.CONTENT_ID, Telephony.Mms.Part.CHARSET, Telephony.Mms.Part.TEXT,
+        )
 
         private const val OCTET_STREAM = "application/octet-stream"
         private const val IMAGE_JPG = "image/jpg"

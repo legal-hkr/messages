@@ -1,0 +1,43 @@
+package sh.hnet.messages.phone
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/**
+ * Whether mobile data is on for a SIM: an MMS waiting for it is tried again when it comes back. Followed through the SIM's user mobile data callback (READ_PHONE_STATE, granted with the SMS role); true when it can't be told. Never a reason not to try: the SIM's "MMS without mobile data" setting (a system API the app can't read) lets MMS go with it off, so only the system's answer tells.
+ */
+object MobileData {
+    /** Whether it is on now, for [subId] or the default SIM; true when it can't be told. */
+    fun isOn(context: Context, subId: Int?): Boolean {
+        val base = context.getSystemService(TelephonyManager::class.java) ?: return true
+        if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return true
+        val telephony = if (subId != null && SubscriptionManager.isValidSubscriptionId(subId)) base.createForSubscriptionId(subId) else base
+        return runCatching { telephony.isDataEnabled }.getOrDefault(true)
+    }
+
+    fun enabled(context: Context, subId: Int?): Flow<Boolean> = callbackFlow {
+        val base = context.getSystemService(TelephonyManager::class.java)
+        if (base == null || context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            trySend(true)
+            awaitClose { }
+            return@callbackFlow
+        }
+        val telephony = if (subId != null && SubscriptionManager.isValidSubscriptionId(subId)) base.createForSubscriptionId(subId) else base
+        trySend(runCatching { telephony.isDataEnabled }.getOrDefault(true))
+        val callback = object : TelephonyCallback(), TelephonyCallback.UserMobileDataStateListener {
+            override fun onUserMobileDataStateChanged(enabled: Boolean) {
+                trySend(enabled)
+            }
+        }
+        val registered = runCatching { telephony.registerTelephonyCallback(context.mainExecutor, callback) }.isSuccess
+        awaitClose { if (registered) runCatching { telephony.unregisterTelephonyCallback(callback) } }
+    }.distinctUntilChanged()
+}

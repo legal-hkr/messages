@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import sh.hnet.messages.R
 import sh.hnet.messages.contacts.Person
 import sh.hnet.messages.data.MessageMeta
+import sh.hnet.messages.mms.MmsSendState
 import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.Delivery
 import sh.hnet.messages.model.Message
@@ -74,7 +75,7 @@ fun SelectionBar(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelect
  * The selection's actions in place of the composer (SPEC §5.3.6), as Contacts' floating toolbar: Copy text, Share, Details (one message), Retry (one failed or waiting SMS), Delete last in the error color. With several messages only Copy and Delete act.
  */
 @Composable
-fun SelectionToolbar(selected: List<Message>, onCopy: () -> Unit, onShare: () -> Unit, onDetails: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState>, onCopy: () -> Unit, onShare: () -> Unit, onDetails: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
     val one = selected.singleOrNull()
     HorizontalFloatingToolbar(
         expanded = true,
@@ -85,7 +86,7 @@ fun SelectionToolbar(selected: List<Message>, onCopy: () -> Unit, onShare: () ->
         TooltipIconButton(R.drawable.ic_content_copy, stringResource(R.string.menu_copy), onCopy, enabled = selected.any { it.text.isNotBlank() })
         TooltipIconButton(R.drawable.ic_share, stringResource(R.string.tooltip_share), onShare, enabled = one != null && one.text.isNotBlank())
         TooltipIconButton(R.drawable.ic_info, stringResource(R.string.title_details), onDetails, enabled = one != null)
-        if (one != null && one.transport == Transport.SMS && (one.box == Box.FAILED || one.box == Box.QUEUED)) {
+        if (one != null && one.retryable(sendStates[one.id])) {
             TooltipIconButton(R.drawable.ic_refresh, stringResource(R.string.button_retry), onRetry)
         }
         TooltipIconButton(
@@ -95,6 +96,12 @@ fun SelectionToolbar(selected: List<Message>, onCopy: () -> Unit, onShare: () ->
             colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
         )
     }
+}
+
+/** A message that can be sent again by hand: a failed or waiting SMS; a failed MMS of one's own, or one waiting for mobile data ([sendState], owner, 1 Dec 2026: as a waiting SMS). */
+fun Message.retryable(sendState: MmsSendState?): Boolean = when (transport) {
+    Transport.SMS -> box == Box.FAILED || box == Box.QUEUED
+    Transport.MMS -> (box == Box.FAILED && pending == null) || (box == Box.OUTBOX && sendState == MmsSendState.WAITING_FOR_DATA)
 }
 
 /** The texts of [messages] in time order, a blank line between them (SPEC §5.3.6: Copy of several). */
@@ -116,7 +123,7 @@ fun shareText(context: Context, text: String) {
  * A message's details (SPEC §5.3.7) in a sheet: segmented key/value rows – type (SMS, SMS in Unicode, MMS), from or to, sent and received, the state with the failure's reason, the parts of an SMS; Retry for a failed or waiting SMS, and Copy.
  */
 @Composable
-fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<String, Person>, sims: List<Sim>, meta: suspend (String) -> MessageMeta?, onRetry: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit) {
+fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<String, Person>, sims: List<Sim>, sendState: MmsSendState?, meta: suspend (String) -> MessageMeta?, onRetry: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val info by produceState<MessageMeta?>(null, message.key) { value = meta(message.key) }
     val length = if (message.transport == Transport.SMS) SmsSender.length(message.text) else null
@@ -140,11 +147,11 @@ fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<S
         }
         // The SIM it came or went on, with two SIMs only (SPEC §5.3.7)
         if (sims.size >= 2) sims.firstOrNull { it.subId == message.subId }?.let { add(stringResource(R.string.label_sim) to it.name) }
-        stateText(message, info)?.let { add(stringResource(R.string.label_state) to it) }
+        stateText(message, sendState, info)?.let { add(stringResource(R.string.label_state) to it) }
         if (length != null) add(stringResource(R.string.label_parts) to stringResource(R.string.label_parts_value, length.parts, message.text.length))
         message.subject?.let { add(stringResource(R.string.label_subject) to it) }
     }
-    val retryable = message.transport == Transport.SMS && (message.box == Box.FAILED || message.box == Box.QUEUED)
+    val retryable = message.retryable(sendState)
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.title_message_details), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
@@ -173,9 +180,9 @@ fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<S
 
 /** The state row's words (SPEC §5.3.4): received; sending; sent, delivered or not; waiting for service; not sent, with the reason. */
 @Composable
-private fun stateText(message: Message, meta: MessageMeta?): String? = when (message.box) {
+private fun stateText(message: Message, sendState: MmsSendState?, meta: MessageMeta?): String? = when (message.box) {
     Box.INBOX -> null
-    Box.OUTBOX -> stringResource(R.string.label_sending)
+    Box.OUTBOX -> stringResource(if (sendState == MmsSendState.WAITING_FOR_DATA) R.string.label_waiting_data else R.string.label_sending)
     Box.SENT -> when (message.delivery) {
         Delivery.DELIVERED -> stringResource(R.string.label_delivered)
         Delivery.FAILED -> stringResource(R.string.label_not_delivered)

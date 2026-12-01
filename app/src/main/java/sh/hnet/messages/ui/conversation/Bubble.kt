@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -76,6 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.messages.R
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.mms.MmsSendState
 import sh.hnet.messages.mms.MmsState
 import sh.hnet.messages.model.Attachment
 import sh.hnet.messages.model.AttachmentKind
@@ -124,7 +124,7 @@ fun BubbleRow(
     maxWidth: Dp,
     revealed: Boolean,
     selected: Boolean,
-    stillNoService: Boolean,
+    stillWaiting: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onMessageNumber: (String) -> Unit,
@@ -155,7 +155,13 @@ fun BubbleRow(
             }
             Bubble(message, item.position, maxWidth, selected, onTap, onLongPress, onMessageNumber)
         }
-        if (item.position.endsGroup || revealed || stillNoService) MetaLine(message, stillNoService, Modifier.padding(start = if (lane) LANE else 0.dp, top = 2.dp))
+        if (item.position.endsGroup || revealed || stillWaiting) {
+            // The state line that says "Tap to …" takes the tap as the bubble does (owner, 1 Dec 2026: an MMS of a picture alone had nowhere to tap, its picture opens the viewer); SMS and MMS alike
+            val retryHere = message.retryable(LocalMms.current.sendStates[message.id])
+            val retryLabel = stringResource(R.string.button_retry)
+            val taps = if (!retryHere) Modifier else Modifier.combinedClickable(interactionSource = null, indication = null, onClickLabel = retryLabel, onClick = onTap, onLongClick = onLongPress)
+            MetaLine(message, stillWaiting, taps.padding(start = if (lane) LANE else 0.dp, top = 2.dp))
+        }
     }
 }
 
@@ -384,6 +390,8 @@ private fun PendingBubble(message: Message, mms: MmsBubbleActions, shape: Shape,
 /** What MMS bubbles need from their screen: the states of those not downloaded, Download / Retry, and opening an attachment or a contact card. */
 data class MmsBubbleActions(
     val states: Map<Long, MmsState> = emptyMap(),
+    /** Where each MMS being sent stands: its state line (waiting for mobile data). */
+    val sendStates: Map<Long, MmsSendState> = emptyMap(),
     val selecting: Boolean = false,
     val download: (Long) -> Unit = {},
     val open: (Attachment) -> Unit = {},
@@ -399,7 +407,7 @@ val LocalMms = staticCompositionLocalOf { MmsBubbleActions() }
 
 /** The time, and for one's own message its state (SPEC §5.3.4): quiet when all went well (`done`, `done_all`), words only when something needs attention. */
 @Composable
-private fun MetaLine(message: Message, stillNoService: Boolean, modifier: Modifier = Modifier) {
+private fun MetaLine(message: Message, stillWaiting: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -410,21 +418,28 @@ private fun MetaLine(message: Message, stillNoService: Boolean, modifier: Modifi
                 val delivered = message.delivery == Delivery.DELIVERED
                 StateIcon(if (delivered) R.drawable.ic_done_all else R.drawable.ic_done, stringResource(if (delivered) R.string.label_delivered else R.string.label_sent), colors.onSurfaceVariant)
             }
-            MessageBox.OUTBOX -> {
+            // An MMS waiting for mobile data as an SMS waiting for service (owner, 1 Dec 2026: the same words, a tap sends it now, "Still no mobile data" for a moment when it can't); one sending or about to try again shows "Sending…"
+            MessageBox.OUTBOX -> if (message.transport == Transport.MMS && LocalMms.current.sendStates[message.id] == MmsSendState.WAITING_FOR_DATA) {
+                if (stillWaiting) {
+                    Text(stringResource(R.string.msg_still_no_data), style = MaterialTheme.typography.labelSmall, color = colors.error)
+                } else {
+                    Text(stringResource(R.string.msg_waiting_data_retry), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            } else {
                 CircularProgressIndicator(Modifier.size(12.dp), color = colors.onSurfaceVariant, strokeWidth = 1.5.dp)
                 Text(stringResource(R.string.label_sending), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
             // A tap sends it at once (the bubble's tap, as for a failed SMS)
             // A retry asked for that found no service again: said in the error color for a moment
-            MessageBox.QUEUED -> if (stillNoService) {
+            MessageBox.QUEUED -> if (stillWaiting) {
                 Text(stringResource(R.string.msg_still_no_service), style = MaterialTheme.typography.labelSmall, color = colors.error)
             } else {
                 Text(stringResource(if (message.transport == Transport.SMS) R.string.msg_waiting_retry else R.string.label_waiting_service), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
             MessageBox.FAILED -> {
                 StateIcon(R.drawable.ic_error, null, colors.error)
-                // An SMS is tried again by a tap on its bubble (SPEC §5.3.4); an MMS with stage 2b
-                Text(stringResource(if (message.transport == Transport.SMS) R.string.msg_not_sent_retry else R.string.label_not_sent), style = MaterialTheme.typography.labelSmall, color = colors.error)
+                // Tried again by a tap on its bubble (SPEC §5.3.4), an SMS and an MMS alike
+                Text(stringResource(R.string.msg_not_sent_retry), style = MaterialTheme.typography.labelSmall, color = colors.error)
             }
             else -> Unit
         }

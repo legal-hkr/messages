@@ -90,6 +90,33 @@ object ViewerPictures {
 
     fun peek(partId: Long, longSide: Int): Picture.Still? = stills.get("$partId@$longSide")
 
+    /**
+     * An animation's first frame at about [longSide] pixels, for its flights out of the bubble and back (owner, 1 Dec 2026: GIFs fly as pictures do; Gallery flies them as their tile's still); kept apart from the pages' pictures, so a page still gets the animation. Null when it can't be read.
+     */
+    suspend fun firstFrame(context: Context, partId: Long, longSide: Int): ImageBitmap? {
+        val key = "$partId@$longSide#first"
+        stills.get(key)?.let { return it.image }
+        return withContext(Dispatchers.IO) {
+            try {
+                val source = ImageDecoder.createSource(context.contentResolver, "content://mms/part/$partId".toUri())
+                var full = IntSize.Zero
+                val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    full = IntSize(info.size.width, info.size.height)
+                    val longer = maxOf(info.size.width, info.size.height)
+                    if (longer > longSide) {
+                        val scale = longSide.toFloat() / longer
+                        decoder.setTargetSize((info.size.width * scale).roundToInt().coerceAtLeast(1), (info.size.height * scale).roundToInt().coerceAtLeast(1))
+                    }
+                }
+                bitmap.asImageBitmap().also { stills.put(key, Picture.Still(it, full)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
     /** GIFs and WebPs may move: decoded as a drawable, which says whether they do. */
     fun mayAnimate(contentType: String): Boolean = contentType.lowercase() in MAYBE_ANIMATED
 
@@ -184,7 +211,7 @@ internal fun screenLongSide(): Int {
 /**
  * One picture in the viewer (Gallery's photo page without its tiles: an MMS picture is small, carriers keep them to about 640 × 480): decoded for the screen, zoomed by pinch and double tap; a loading indicator only after a second; a picture that can't be read shows the family's problem card.
  *
- * @param onLoaded The picture is drawn (the flight in hands over to it), with the still for the flight back
+ * @param onLoaded The picture is drawn (the flight in hands over to it), with the still for the flight back (an animation's first frame)
  */
 @Composable
 fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Unit, onOpenWith: () -> Unit, zoomKey: Any, pager: PagerHandoff?) {
@@ -197,7 +224,9 @@ fun PhotoPage(page: MediaPage, onTap: () -> Unit, onLoaded: (ImageBitmap?) -> Un
     LaunchedEffect(picture) {
         when (val shown = picture) {
             is Picture.Still -> loadedNow(shown.image)
-            is Picture.Animated, Picture.Broken -> loadedNow(null)
+            // An animation flies back as its first frame, as it came
+            is Picture.Animated -> loadedNow(ViewerPictures.firstFrame(context, page.partId, longSide))
+            Picture.Broken -> loadedNow(null)
             null -> {}
         }
     }
