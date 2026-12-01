@@ -272,6 +272,15 @@
     <string name="label_muted">Wyciszona do wyłączenia</string>
     <string name="label_not_muted">Wyłączone</string>
     <string name="menu_delete_conversation">Usuń rozmowę</string>
+    <string name="title_swipes">Przesunięcia na liście</string>
+    <string name="label_swipe_right">Przesunięcie w prawo</string>
+    <string name="label_swipe_left">Przesunięcie w lewo</string>
+    <string name="label_swipe_archive">Archiwizuj</string>
+    <string name="label_swipe_delete">Usuń</string>
+    <string name="label_swipe_read">Oznacz jako przeczytane lub nieprzeczytane</string>
+    <string name="label_swipe_off">Wyłączone</string>
+    <string name="msg_swipes">W Archiwum przesunięcie „Archiwizuj” przywraca rozmowy.</string>
+    <string name="msg_nothing_to_mark_unread">Te rozmowy nie mają odebranych wiadomości do oznaczenia.</string>
     <string name="msg_microphone_off">Aplikacja nie ma dostępu do mikrofonu.</string>
     <string name="msg_recording_failed">Nie udało się rozpocząć nagrywania. Mikrofon może być zajęty.</string>
     <string name="content_description_show_hdr">Pokaż w HDR</string>

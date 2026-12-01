@@ -18,13 +18,17 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,18 +36,33 @@ import kotlinx.coroutines.launch
 import sh.hnet.messages.DisplaySettings
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.R
+import sh.hnet.messages.model.SwipeAction
 import sh.hnet.messages.ui.components.SettingsGroup
+import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsPage
+import sh.hnet.messages.ui.components.SingleChoiceDialog
 import sh.hnet.messages.ui.components.settingsRowColors
 
 /**
- * Settings › Appearance (SPEC §5.17.3), Dialer's page without its sorting (the conversations are ordered by time): the order names are shown in and the avatars' colors, with Contacts' and Dialer's strings and defaults. They apply at once. Swipe actions join it with stage 3a.
+ * Settings › Appearance (SPEC §5.17.3), Dialer's page without its sorting (the conversations are ordered by time): the order names are shown in and the avatars' colors, with Contacts' and Dialer's strings and defaults; the list's swipes, right and left (Archive, Delete, Mark as read or unread, Off). They apply at once.
  */
 @Composable
 fun AppearanceScreen(onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
     val settings by app.preferences.display.collectAsStateWithLifecycle(DisplaySettings())
     val scope = rememberCoroutineScope()
+    // The swipe being chosen: right (true) or left (false)
+    var choosingSwipe by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val swipeLabel: @Composable (SwipeAction) -> String = { action ->
+        stringResource(
+            when (action) {
+                SwipeAction.ARCHIVE -> R.string.label_swipe_archive
+                SwipeAction.DELETE -> R.string.label_swipe_delete
+                SwipeAction.READ -> R.string.label_swipe_read
+                SwipeAction.OFF -> R.string.label_swipe_off
+            },
+        )
+    }
     SettingsPage(title = stringResource(R.string.title_display), onBack = onBack) {
         SettingsGroup {
             row { shapes ->
@@ -57,6 +76,30 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 }
             }
         }
+        // The list's swipes (SPEC §5.2.3, §5.17.3)
+        SettingsGroup(stringResource(R.string.title_swipes)) {
+            row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_arrow_right, stringResource(R.string.label_swipe_right), swipeLabel(settings.swipeRight)) { choosingSwipe = true }
+            }
+            row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_arrow_left, stringResource(R.string.label_swipe_left), swipeLabel(settings.swipeLeft)) { choosingSwipe = false }
+            }
+        }
+    }
+    choosingSwipe?.let { right ->
+        SingleChoiceDialog(
+            title = AnnotatedString(stringResource(if (right) R.string.label_swipe_right else R.string.label_swipe_left)),
+            options = SwipeAction.entries,
+            initial = if (right) settings.swipeRight else settings.swipeLeft,
+            label = swipeLabel,
+            confirmLabel = stringResource(R.string.button_set),
+            onConfirm = { action ->
+                choosingSwipe = null
+                scope.launch { app.preferences.setSwipe(right, action) }
+            },
+            onDismiss = { choosingSwipe = null },
+            description = stringResource(R.string.msg_swipes),
+        )
     }
 }
 

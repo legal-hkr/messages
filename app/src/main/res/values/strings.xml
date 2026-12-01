@@ -271,6 +271,15 @@
     <string name="label_muted">Muted until turned off</string>
     <string name="label_not_muted">Off</string>
     <string name="menu_delete_conversation">Delete conversation</string>
+    <string name="title_swipes">Swipe actions</string>
+    <string name="label_swipe_right">Swipe right</string>
+    <string name="label_swipe_left">Swipe left</string>
+    <string name="label_swipe_archive">Archive</string>
+    <string name="label_swipe_delete">Delete</string>
+    <string name="label_swipe_read">Mark as read or unread</string>
+    <string name="label_swipe_off">Off</string>
+    <string name="msg_swipes">In Archive, the Archive swipe restores conversations.</string>
+    <string name="msg_nothing_to_mark_unread">These conversations have no received messages to mark.</string>
     <string name="msg_microphone_off">The app has no access to the microphone.</string>
     <string name="msg_recording_failed">Couldn’t start recording. The microphone may be in use.</string>
     <string name="content_description_show_hdr">Show in HDR</string>

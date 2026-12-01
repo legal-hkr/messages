@@ -54,17 +54,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -88,6 +93,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import sh.hnet.messages.DisplaySettings
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.R
 import sh.hnet.messages.data.DeleteQueue
@@ -95,6 +101,7 @@ import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.MuteFor
 import sh.hnet.messages.model.Organizing
 import sh.hnet.messages.model.Snippet
+import sh.hnet.messages.model.SwipeAction
 import sh.hnet.messages.model.Who
 import sh.hnet.messages.phone.PhoneProblem
 import sh.hnet.messages.phone.PhoneProblems
@@ -157,6 +164,8 @@ private fun ListPage(
     val snackbars = LocalSnackbars.current
     val scope = rememberCoroutineScope()
     val rows = (state as? ListState.Ready)?.rows.orEmpty()
+    // Null until read: no swipe acts on the defaults before the setting is known (review)
+    val display by model.display.collectAsStateWithLifecycle(null)
 
     // The selection (SPEC §5.2.4) by thread; conversations gone meanwhile leave it, and an empty one ends it
     var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
@@ -170,12 +179,22 @@ private fun ListPage(
     }
     var askDelete by remember { mutableStateOf<List<ConversationRow>?>(null) }
     val pinLimit = stringResource(R.string.msg_pin_limit, Organizing.MAX_PINNED)
+    val nothingToMark = stringResource(R.string.msg_nothing_to_mark_unread)
     val archivedSaid = stringResource(R.string.msg_archived)
     val unarchivedSaid = stringResource(R.string.msg_unarchived)
     val deletedOne = stringResource(R.string.msg_conversation_deleted)
     val deletedMany = stringResource(R.string.msg_conversations_deleted)
     val delete: (List<ConversationRow>) -> Unit = { chosen ->
         onDelete(chosen.mapTo(HashSet()) { DeleteQueue.thread(it.conversation.threadId) }, if (chosen.size == 1) deletedOne else deletedMany.format(chosen.size))
+    }
+    // A swipe's action (SPEC §5.2.3): archive (in Archive, back to the list) and delete at once with Undo, no dialog – spam must go in one gesture; read or unread
+    val swiped: (ConversationRow, SwipeAction) -> Unit = { row, action ->
+        when (action) {
+            SwipeAction.ARCHIVE -> onUndoable((if (archive) unarchivedSaid else archivedSaid).format(1), model.archive(listOf(row), !archive))
+            SwipeAction.DELETE -> delete(listOf(row))
+            SwipeAction.READ -> model.markRead(listOf(row), row.conversation.unread > 0) { scope.launch { snackbars.showSnackbar(nothingToMark, duration = SnackbarDuration.Short) } }
+            SwipeAction.OFF -> Unit
+        }
     }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -224,23 +243,26 @@ private fun ListPage(
                     itemsIndexed(pinned, key = { _, row -> row.conversation.threadId }, contentType = { _, _ -> "pinned" }) { index, row ->
                         val top = if (index == 0) 20.dp else 6.dp
                         val bottom = if (index == pinned.lastIndex) 20.dp else 6.dp
-                        ConversationRowItem(
-                            row,
-                            selected = row.conversation.threadId in selectedIds,
-                            onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
-                            onLongClick = { toggle(row) },
-                            shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
-                            modifier = Modifier.animateItem().padding(start = 8.dp, end = 8.dp, bottom = if (index == pinned.lastIndex) 8.dp else 2.dp),
-                        )
+                        val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, shape = shape, onSwipe = swiped, modifier = Modifier.animateItem().padding(start = 8.dp, end = 8.dp, bottom = if (index == pinned.lastIndex) 8.dp else 2.dp)) {
+                            ConversationRowItem(
+                                row,
+                                selected = row.conversation.threadId in selectedIds,
+                                onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
+                                onLongClick = { toggle(row) },
+                                shape = shape,
+                            )
+                        }
                     }
                     items(others, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        ConversationRowItem(
-                            row,
-                            selected = row.conversation.threadId in selectedIds,
-                            onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
-                            onLongClick = { toggle(row) },
-                            modifier = Modifier.animateItem(),
-                        )
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, shape = null, onSwipe = swiped, modifier = Modifier.animateItem()) {
+                            ConversationRowItem(
+                                row,
+                                selected = row.conversation.threadId in selectedIds,
+                                onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
+                                onLongClick = { toggle(row) },
+                            )
+                        }
                     }
                     // Room for the FAB or the selection's toolbar under the last row
                     item(key = "bottom", contentType = "inset") { Spacer(Modifier.padding(bottom = 88.dp).windowInsetsBottomHeight(WindowInsets.navigationBars)) }
@@ -267,7 +289,7 @@ private fun ListPage(
                     onUndoable((if (on) archivedSaid else unarchivedSaid).format(chosen.size), undoArchive)
                 },
                 onRead = { read ->
-                    model.markRead(selected, read)
+                    model.markRead(selected, read) { scope.launch { snackbars.showSnackbar(nothingToMark, duration = SnackbarDuration.Short) } }
                     selectedIds = emptyList()
                 },
                 onMute = { time ->
@@ -431,6 +453,82 @@ private fun ConversationRowItem(row: ConversationRow, selected: Boolean, onClick
             if (unread) UnreadBadge(conversation.unread)
             row.sim?.let { SimChip(it) }
         }
+    }
+}
+
+/**
+ * A row that swipes (SPEC §5.2.3, Settings › Display; Music's swipe-to-remove): right and left as set, off while selecting. Behind it, only while swiping, the action's color, icon and word at the side it comes from – Archive (in Archive: Unarchive) on `secondaryContainer`, Delete on `errorContainer`, read or unread on `tertiaryContainer` –, in a pinned row's own shape. The row snaps back after its action (an archived or deleted one leaves the list anyway; one put back by Undo comes back whole, as its state is kept per key).
+ */
+@Composable
+private fun SwipeableRow(row: ConversationRow, display: DisplaySettings, archive: Boolean, enabled: Boolean, shape: Shape?, onSwipe: (ConversationRow, SwipeAction) -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val dismiss = rememberSwipeToDismissBoxState()
+    val swipedNow by rememberUpdatedState(onSwipe)
+    val rowNow by rememberUpdatedState(row)
+    // Archived or deleted, until the list drops the row a moment later: out of sight rather than springing back (Dialer's SwipeToRemove; review)
+    var removed by remember { mutableStateOf(false) }
+    LaunchedEffect(dismiss.currentValue) {
+        val action = when (dismiss.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> display.swipeRight
+            SwipeToDismissBoxValue.EndToStart -> display.swipeLeft
+            SwipeToDismissBoxValue.Settled -> null
+        }
+        if (action != null) {
+            val leaves = action == SwipeAction.ARCHIVE || action == SwipeAction.DELETE
+            if (leaves) removed = true
+            swipedNow(rowNow, action)
+            // Saved per key: a row put back by Undo would act again. One that stays (read or unread) slides back
+            if (leaves) dismiss.snapTo(SwipeToDismissBoxValue.Settled) else dismiss.reset()
+        }
+    }
+    // Still here a while later (the change refused, the row back): shown again
+    LaunchedEffect(removed) {
+        if (removed) {
+            delay(SHOW_AGAIN_MS)
+            removed = false
+        }
+    }
+    SwipeToDismissBox(
+        state = dismiss,
+        enableDismissFromStartToEnd = enabled && display.swipeRight != SwipeAction.OFF,
+        enableDismissFromEndToStart = enabled && display.swipeLeft != SwipeAction.OFF,
+        gesturesEnabled = enabled,
+        modifier = modifier,
+        backgroundContent = {
+            val fromStart = dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            val action = when (dismiss.dismissDirection) {
+                SwipeToDismissBoxValue.StartToEnd -> display.swipeRight
+                SwipeToDismissBoxValue.EndToStart -> display.swipeLeft
+                SwipeToDismissBoxValue.Settled -> null
+            }
+            if (action != null && action != SwipeAction.OFF && !removed) SwipeBackground(action, fromStart, archive, unread = row.conversation.unread > 0, shape = shape)
+        },
+    ) { Box(Modifier.alpha(if (removed) 0f else 1f)) { content() } }
+}
+
+/** How long a swiped-away row stays out of sight while still in the list. */
+private const val SHOW_AGAIN_MS = 2_000L
+
+@Composable
+private fun SwipeBackground(action: SwipeAction, fromStart: Boolean, archive: Boolean, unread: Boolean, shape: Shape?) {
+    val colors = MaterialTheme.colorScheme
+    val (container, content) = when (action) {
+        SwipeAction.DELETE -> colors.errorContainer to colors.onErrorContainer
+        SwipeAction.READ -> colors.tertiaryContainer to colors.onTertiaryContainer
+        else -> colors.secondaryContainer to colors.onSecondaryContainer
+    }
+    val (icon, label) = when (action) {
+        SwipeAction.ARCHIVE -> if (archive) R.drawable.ic_unarchive to R.string.tooltip_unarchive else R.drawable.ic_archive to R.string.tooltip_archive
+        SwipeAction.DELETE -> R.drawable.ic_delete to R.string.button_delete
+        else -> if (unread) R.drawable.ic_mark_chat_read to R.string.tooltip_mark_read else R.drawable.ic_mark_chat_unread to R.string.tooltip_mark_unread
+    }
+    Row(
+        Modifier.fillMaxSize().clip(shape ?: RectangleShape).background(container).padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, if (fromStart) Alignment.Start else Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (fromStart) Icon(painterResource(icon), contentDescription = null, tint = content)
+        Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!fromStart) Icon(painterResource(icon), contentDescription = null, tint = content)
     }
 }
 

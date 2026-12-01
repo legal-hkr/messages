@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import sh.hnet.messages.model.PictureSize
 import sh.hnet.messages.model.RememberedSim
+import sh.hnet.messages.model.SwipeAction
 import sh.hnet.messages.model.VoiceQuality
 
 // A damaged file starts over with the defaults rather than taking the app (and an incoming message's notification) down on every start
@@ -26,7 +27,7 @@ private val Context.settings by preferencesDataStore("settings", corruptionHandl
  * @param lastFirst Names shown family name first ("Nowak, Anna")
  * @param avatarColors Letter avatars in many colors (Calendar's palette); false keeps the theme's three
  */
-data class DisplaySettings(val lastFirst: Boolean = false, val avatarColors: Boolean = true)
+data class DisplaySettings(val lastFirst: Boolean = false, val avatarColors: Boolean = true, val swipeRight: SwipeAction = SwipeAction.ARCHIVE, val swipeLeft: SwipeAction = SwipeAction.DELETE)
 
 /**
  * Settings › Sending (SPEC §5.17.1).
@@ -52,7 +53,12 @@ data class MmsSettings(val autoDownload: Boolean = true, val inRoaming: Boolean 
 /** Choices the user made in the UI that outlive the process (app-private, not backed up by the system). */
 class Preferences(private val context: Context) {
     val display: Flow<DisplaySettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
-        DisplaySettings(lastFirst = it[LAST_FIRST] ?: false, avatarColors = it[AVATAR_COLORS] ?: true)
+        DisplaySettings(
+            lastFirst = it[LAST_FIRST] ?: false,
+            avatarColors = it[AVATAR_COLORS] ?: true,
+            swipeRight = it[SWIPE_RIGHT]?.let { name -> SwipeAction.entries.firstOrNull { action -> action.name == name } } ?: SwipeAction.ARCHIVE,
+            swipeLeft = it[SWIPE_LEFT]?.let { name -> SwipeAction.entries.firstOrNull { action -> action.name == name } } ?: SwipeAction.DELETE,
+        )
     }.distinctUntilChanged()
 
     val sending: Flow<SendingSettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
@@ -103,12 +109,17 @@ class Preferences(private val context: Context) {
 
     suspend fun setAvatarColors(many: Boolean) = context.settings.edit { it[AVATAR_COLORS] = many }
 
+    /** Settings › Display › Swipe right or left (SPEC §5.17.3). */
+    suspend fun setSwipe(right: Boolean, action: SwipeAction) = context.settings.edit { it[if (right) SWIPE_RIGHT else SWIPE_LEFT] = action.name }
+
     /** Restore defaults (Settings › Reset): every setting of this store back to its default. */
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 
     private companion object {
         val LAST_FIRST = booleanPreferencesKey("last_first")
         val AVATAR_COLORS = booleanPreferencesKey("avatar_colors")
+        val SWIPE_RIGHT = stringPreferencesKey("swipe_right")
+        val SWIPE_LEFT = stringPreferencesKey("swipe_left")
         val DELIVERY_REPORTS = booleanPreferencesKey("delivery_reports")
         val WITHOUT_POLISH = booleanPreferencesKey("without_polish")
         val PART_COUNTER = booleanPreferencesKey("part_counter")

@@ -19,3 +19,6 @@ enum class MuteFor(private val millis: Long?) {
     /** Muted until then, from [now]; [Long.MAX_VALUE] for until turned off. */
     fun until(now: Long): Long = millis?.let { now + it } ?: Long.MAX_VALUE
 }
+
+/** What a swipe on a list row does (SPEC §5.2.3, Settings › Display): right archives and left deletes by default. In Archive, Archive brings the conversation back. */
+enum class SwipeAction { ARCHIVE, DELETE, READ, OFF }

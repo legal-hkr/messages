@@ -16,10 +16,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -90,7 +92,8 @@ class ConversationListViewModel(application: Application, private val archive: B
     val state: StateFlow<ListState> = access.flatMapLatest {
         if (!Access.isDefaultSmsApp(app)) return@flatMapLatest flowOf(ListState.NoRole)
         merge(app.store.changes, app.people.changes).debounce(300).onStart { emit(Unit) }
-            .combine(app.preferences.display) { _, _ -> }
+            // Names and avatars change the rows; the swipes don't (review: a swipe's setting read every conversation again)
+            .combine(app.preferences.display.map { it.lastFirst to it.avatarColors }.distinctUntilChanged()) { _, _ -> }
             .combine(app.drafts.observeAll()) { _, drafts -> drafts.associate { it.threadId to it.text.ifBlank { it.subject?.takeIf(String::isNotBlank) ?: if (it.attachments.isNotEmpty()) MMS_DRAFT else "" } } }
             // Two SIMs: each conversation's SIM by name (SPEC §5.2.1), its remembered one else its newest message's
             .combine(app.simList) { drafts, sims -> drafts to sims }
@@ -152,6 +155,9 @@ class ConversationListViewModel(application: Application, private val archive: B
     }
 
 
+    /** Settings › Display: the swipes. */
+    val display = app.preferences.display
+
     fun refreshAccess() {
         access.value++
     }
@@ -187,19 +193,22 @@ class ConversationListViewModel(application: Application, private val archive: B
         }
     }
 
-    /** Mark read or unread (SPEC §5.10): read, their notifications go; unread, each one's newest received message. */
-    fun markRead(rows: List<ConversationRow>, read: Boolean) {
+    /** Mark read or unread (SPEC §5.10): read, their notifications go; unread, each one's newest received message – [nothing] when none of them had any (only sent messages: there is nothing the system can mark; review). */
+    fun markRead(rows: List<ConversationRow>, read: Boolean, nothing: () -> Unit = {}) {
         app.appScope.launch(Dispatchers.IO) {
+            var marked = false
             rows.forEach { row ->
                 runCatching {
                     if (read) {
                         app.store.markRead(row.conversation.threadId)
                         MessageNotifications.cancelConversation(app, row.conversation.threadId)
-                    } else {
-                        app.store.markUnread(row.conversation.threadId)
+                        marked = true
+                    } else if (app.store.markUnread(row.conversation.threadId)) {
+                        marked = true
                     }
                 }.onFailure { Log.w(TAG, "Couldn't mark a conversation: ${it.javaClass.simpleName}") }
             }
+            if (!marked) withContext(Dispatchers.Main) { nothing() }
         }
     }
 
