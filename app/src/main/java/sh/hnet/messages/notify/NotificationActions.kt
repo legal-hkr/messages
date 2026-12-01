@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.R
+import sh.hnet.messages.mms.OutgoingFiles
 import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.phone.Sims
@@ -69,10 +70,11 @@ class NotificationActions : BroadcastReceiver() {
         } else {
             null
         }
-        val sent = to?.let { app.sender.send(it, text, other?.subId) }
+        // A group (SPEC §5.6): one group MMS to everyone, as the conversation itself answers – or, where the carrier has no group MMS, each their own SMS; the notification stays the group's
+        val sent = if (participants.size > 1) replyToGroup(app, threadId, participants, text, other?.subId) else to?.let { app.sender.send(it, text, other?.subId) }
         if (sent == null) {
-            // Not even written: the notification keeps the text, so the reply isn't lost silently
-            MessageNotifications.showReplyNotSent(app, to.orEmpty(), text)
+            // Not even written: the notification keeps the text, so the reply isn't lost silently (a group's names everyone)
+            MessageNotifications.showReplyNotSent(app, if (participants.size > 1) participants else listOfNotNull(to), text)
             MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = false)
             return
         }
@@ -81,6 +83,26 @@ class NotificationActions : BroadcastReceiver() {
         if (sent != threadId) MessageNotifications.cancelConversation(app, threadId)
         MessageNotifications.showConversation(app, app.store, app.people, sent, colors, alert = false, reply = text, replyBy = other?.let { app.getString(R.string.label_reply_with_sim, it.name) })
         app.store.markRead(sent, upTo = at)
+    }
+
+    /**
+     * A reply to a group: the thread when it went (to some at least), else null (the notification keeps the text). As one group MMS – to its thread as it is now (review: one deleted meanwhile) and not to oneself –, or each their own SMS where the carrier has no group MMS: those it couldn't be written for get their own "Not sent" with the text, so no one gets it twice when it is sent again (review).
+     */
+    private suspend fun replyToGroup(app: MessagesApplication, threadId: Long, people: List<String>, text: String, chosen: Int?): Long? {
+        if (!people.all { Addresses.canReply(it) }) return null
+        val subId = chosen ?: app.sims.subIdWithoutAsking(people, threadId)
+        val limits = OutgoingFiles.limits(app, Sims.real(subId))
+        val to = Sims.withoutOwn(app, people)
+        return if (limits.groupMms) {
+            val thread = runCatching { app.store.threadFor(people.toSet()) }.getOrNull() ?: return null
+            app.mmsSender.send(thread, to, text.trim(), null, emptyList(), subId)?.let { thread }
+        } else {
+            val failed = to.filter { app.sender.send(it, text, chosen) == null }
+            // None went: the caller's one "Not sent" for the group
+            if (failed.size == to.size) return null
+            failed.forEach { MessageNotifications.showReplyNotSent(app, it, text) }
+            threadId
+        }
     }
 
     companion object {

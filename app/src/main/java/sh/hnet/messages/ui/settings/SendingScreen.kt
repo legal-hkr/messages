@@ -3,11 +3,13 @@ package sh.hnet.messages.ui.settings
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,21 +18,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.R
 import sh.hnet.messages.SendingSettings
+import sh.hnet.messages.mms.OutgoingFiles
+import sh.hnet.messages.model.MmsLimits
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.ui.components.SettingsGroup
 import sh.hnet.messages.ui.components.SettingsLinkRow
 import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsPage
+import sh.hnet.messages.ui.components.SettingsRadioRow
 import sh.hnet.messages.ui.components.SettingsSwitchRow
 import sh.hnet.messages.ui.components.SingleChoiceDialog
 
 /**
- * Settings › Sending (SPEC §5.17.1, board 15): delivery reports, the part counter, sending without Polish letters (the SPEC's Polish letters hint dropped: the counter tells the parts – owner, 30 Nov 2026), and the system's quick responses to calls. The default SIM (two SIMs) and the group mode come with their stages.
+ * Settings › Sending (SPEC §5.17.1, board 15): the default SIM (two SIMs), delivery reports, the part counter, sending without Polish letters (the SPEC's Polish letters hint dropped: the counter tells the parts – owner, 30 Nov 2026), messages to several people (group MMS or separate SMS, where the carrier has group MMS), and the system's quick responses to calls.
  */
 @Composable
 fun SendingScreen(onBack: () -> Unit) {
@@ -42,6 +49,8 @@ fun SendingScreen(onBack: () -> Unit) {
     val sims by app.simList.collectAsStateWithLifecycle(emptyList())
     var choosingSim by rememberSaveable { mutableStateOf(false) }
     val systemDefault = stringResource(R.string.label_sim_system_default)
+    // Group MMS as the default SIM's carrier has it: without, the choice isn't there (SPEC §5.6: groups always go as separate SMS)
+    val limits by produceState<MmsLimits?>(null) { value = withContext(Dispatchers.IO) { OutgoingFiles.limits(app, SubscriptionManager.getDefaultSmsSubscriptionId()) } }
     SettingsPage(title = stringResource(R.string.title_sending), onBack = onBack) {
         if (sims.size >= 2) {
             SettingsGroup {
@@ -60,6 +69,18 @@ fun SendingScreen(onBack: () -> Unit) {
             }
             row { shapes ->
                 SettingsSwitchRow(shapes, R.drawable.ic_translate, stringResource(R.string.label_send_without_polish), settings.withoutPolish, { scope.launch { app.preferences.setWithoutPolish(it) } }, stringResource(R.string.desc_send_without_polish))
+            }
+        }
+        // Messages to several people (SPEC §5.17.1, §5.6): one group MMS (the default, W8) or each their own; for a new conversation with several people (owner, 1 Dec 2026: an existing group is answered to the group)
+        // Once known: it doesn't show for a moment and go (review)
+        if (limits?.groupMms == true) {
+            SettingsGroup(stringResource(R.string.title_several_people)) {
+                row { shapes ->
+                    SettingsRadioRow(shapes, stringResource(R.string.label_mode_group_mms), !settings.separateSms, { scope.launch { app.preferences.setSeparateSms(false) } }, stringResource(R.string.desc_mode_group_mms))
+                }
+                row { shapes ->
+                    SettingsRadioRow(shapes, stringResource(R.string.label_mode_separate_sms), settings.separateSms, { scope.launch { app.preferences.setSeparateSms(true) } }, stringResource(R.string.desc_mode_separate_sms))
+                }
             }
         }
         SettingsGroup {

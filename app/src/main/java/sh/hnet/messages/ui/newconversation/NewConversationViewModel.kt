@@ -3,6 +3,7 @@ package sh.hnet.messages.ui.newconversation
 import android.app.Application
 import android.util.Log
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.stateIn
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.contacts.Directory
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Found
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.Recipient
@@ -39,6 +41,11 @@ import sh.hnet.messages.phone.Region
  * @param display As the user's country writes it (once it is complete; as typed before)
  */
 data class TypedNumber(val number: String, val display: String, val complete: Boolean)
+
+/**
+ * A recipient chosen as a chip (SPEC §5.5): the number written to, what the chip says (the contact's name, or the number as the user's country writes it), and the contact's id for its avatar (0: a typed number).
+ */
+data class Chosen(val number: String, val label: String, val contactId: Long)
 
 /**
  * The page as shown.
@@ -57,15 +64,38 @@ data class NewConversationState(
 )
 
 /**
- * A new conversation (SPEC §5.5, board 08): the field "To" searches the contacts with numbers (names, nicknames, numbers, Polish marks ignored), read again when the contacts change; a typed number is offered first. One recipient here; several (chips, Next) come with group MMS.
+ * A new conversation (SPEC §5.5, board 08): the field "To" searches the contacts with numbers (names, nicknames, numbers, Polish marks ignored), read again when the contacts change; a typed number is offered first. Several recipients are chosen as chips ([chosen], kept when the process is ended), then Next.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class NewConversationViewModel(application: Application, handle: SavedStateHandle) : AndroidViewModel(application) {
+class NewConversationViewModel(application: Application, private val handle: SavedStateHandle) : AndroidViewModel(application) {
     private val app = application as MessagesApplication
 
     /** What is typed in "To"; kept when the process is ended and the page restored. */
     @OptIn(SavedStateHandleSaveableApi::class)
     val query: TextFieldState by handle.saveable(saver = TextFieldState.Saver) { TextFieldState() }
+
+    /** The recipients chosen so far, in their order; kept in the saved state as "number\u0001label\u0001contactId". */
+    val chosen: StateFlow<List<Chosen>> = handle.getStateFlow(CHOSEN, ArrayList<String>())
+        .map { saved -> saved.mapNotNull(::decode) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Adds a recipient (a number already chosen isn't added twice), and empties "To" for the next one. */
+    fun add(number: String, label: String, contactId: Long) {
+        val now = chosen.value
+        // The same number written either way ("600 123 456", "+48 600 123 456") is one recipient (review)
+        val region = Region.of(app)
+        val key = { n: String -> PhoneNumbers.e164(n, region) ?: Addresses.key(n) }
+        if (now.none { key(it.number) == key(number) }) handle[CHOSEN] = ArrayList(now.map(::encode) + encode(Chosen(number, label, contactId)))
+        query.clearText()
+    }
+
+    fun remove(recipient: Chosen) {
+        handle[CHOSEN] = ArrayList(chosen.value.filter { it != recipient }.map(::encode))
+    }
+
+    private fun encode(recipient: Chosen): String = "${recipient.number}\u0001${recipient.label}\u0001${recipient.contactId}"
+
+    private fun decode(saved: String): Chosen? = saved.split('\u0001').takeIf { it.size == 3 }?.let { (number, label, id) -> Chosen(number, label, id.toLongOrNull() ?: 0) }
 
     /** Bumped when access to contacts is given here (the storage can't be watched without it). */
     private val reread = MutableStateFlow(0)
@@ -121,5 +151,6 @@ class NewConversationViewModel(application: Application, handle: SavedStateHandl
 
     private companion object {
         const val TAG = "NewConversation"
+        const val CHOSEN = "chosen"
     }
 }

@@ -88,6 +88,7 @@ import kotlinx.coroutines.launch
 import sh.hnet.messages.R
 import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.Counter
+import sh.hnet.messages.model.GroupSend
 import sh.hnet.messages.model.OutgoingAttachment
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.phone.PhoneProblem
@@ -125,7 +126,9 @@ fun Composer(
         val voiceMode = recording != null || voice != null
         if (!voiceMode && (attachments.isNotEmpty() || adding > 0)) Box(fieldStart) { AttachmentRow(attachments, adding, state, onRemoveAttachment) }
         // The subject's field whenever the message is an MMS (owner, 1 Dec 2026: it isn't an attachment, so no menu item); one typed keeps it
-        if (!voiceMode && (state.mms || subject.text.isNotEmpty())) SubjectField(subject, state.limits, onFieldFocused, fieldStart)
+        // In a group every message is an MMS: there the field comes with an attachment, as the owner wanted it (review: it stood over every group's composer)
+        val subjectShown = subject.text.isNotEmpty() || attachments.isNotEmpty() || (state.mms && state.send == GroupSend.ONE)
+        if (!voiceMode && subjectShown) SubjectField(subject, state.limits, onFieldFocused, fieldStart)
         // 8 dp on both sides of the field (owner, 1 Dec 2026: the SPEC's 4 dp at Attach looked uneven); at Send the ring is drawn in them, so nothing moves when it shows
         Row(verticalAlignment = Alignment.Bottom) {
             if (voiceMode) {
@@ -153,7 +156,12 @@ fun Composer(
 @Composable
 private fun MessageField(field: TextFieldState, state: ComposerState, onFieldFocused: () -> Unit, onKeyboardImages: (List<Uri>) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val placeholder = stringResource(if (state.mms) R.string.hint_mms_message else R.string.hint_text_message)
+    // A group says how it goes (SPEC §4.2, §5.6): one MMS to the group, or separate messages
+    val placeholder = when (state.send) {
+        GroupSend.GROUP_MMS -> stringResource(R.string.hint_group_mms)
+        GroupSend.SEPARATE -> stringResource(R.string.hint_separate_sms, state.people)
+        GroupSend.ONE -> stringResource(if (state.mms) R.string.hint_mms_message else R.string.hint_text_message)
+    }
     BasicTextField(
         state = field,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),

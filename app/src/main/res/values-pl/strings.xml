@@ -234,6 +234,17 @@
     <string name="content_description_record_voice">Nagraj wiadomość głosową</string>
     <string name="content_description_stop_recording">Zatrzymaj nagrywanie</string>
     <string name="content_description_delete_voice">Usuń nagranie</string>
+    <string name="hint_group_mms">Wiadomość MMS do grupy</string>
+    <string name="hint_separate_sms">Osobne SMS-y (osoby: %1$d)</string>
+    <string name="msg_sent_separately">Wysłano (osoby: %1$d)</string>
+    <string name="msg_sent_separately_partly">Wysłano (osoby: %1$d). Pozostałe (osoby: %2$d) czekają jako wersje robocze w swoich rozmowach.</string>
+    <string name="title_several_people">Wiadomości do kilku osób</string>
+    <string name="label_mode_group_mms">Grupa MMS</string>
+    <string name="desc_mode_group_mms">Każdy widzi odpowiedzi wszystkich.</string>
+    <string name="label_mode_separate_sms">Osobne SMS-y</string>
+    <string name="desc_mode_separate_sms">Każdy dostaje własną wiadomość, a odpowiedzi trafiają do osobnych rozmów.</string>
+    <string name="content_description_add_recipient">Dodaj odbiorcę</string>
+    <string name="content_description_remove_recipient">Usuń: %1$s</string>
     <string name="msg_microphone_off">Aplikacja nie ma dostępu do mikrofonu.</string>
     <string name="msg_recording_failed">Nie udało się rozpocząć nagrywania. Mikrofon może być zajęty.</string>
     <string name="content_description_show_hdr">Pokaż w HDR</string>

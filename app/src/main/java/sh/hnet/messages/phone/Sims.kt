@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.telephony.PhoneNumberUtils
 import android.telephony.SubscriptionManager
 import androidx.core.content.edit
 import kotlinx.coroutines.channels.awaitClose
@@ -51,6 +52,16 @@ object Sims {
 
     private const val SECOND = "second"
     private const val NO_DEFAULT = "no_default"
+
+    /**
+     * Who a message to [addresses] goes to: without the phone's own numbers – a group MMS that came while the SIM's own number was unknown keeps it among its people (SPEC §5.6, review: a group MMS went to oneself too). All of them when that would leave none. Blocking (the SIMs are read).
+     */
+    fun withoutOwn(context: Context, addresses: List<String>): List<String> {
+        val own = active(context).mapNotNull { it.number }
+        if (own.isEmpty() || addresses.size < 2) return addresses
+        val region = Region.of(context).lowercase()
+        return addresses.filter { address -> own.none { PhoneNumberUtils.areSamePhoneNumber(it, address, region) } }.ifEmpty { addresses }
+    }
 
     /** The SIMs now, in slot order. Blocking (a call to the phone process): off the main thread. */
     // MissingPermission: READ_PHONE_STATE is checked first

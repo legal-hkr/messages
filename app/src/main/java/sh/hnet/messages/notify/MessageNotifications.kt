@@ -143,15 +143,14 @@ object MessageNotifications {
         shortcut?.let { builder.setShortcutId(it).setLocusId(LocusId(it)) }
         // Silent also when posted anew (the old one dismissed, a new thread): the user's own reply never rings. The framework's way (NotificationCompat.setSilent's): a group that alerts only for its summary, which it never has
         if (!alert || reply != null) builder.setGroup(GROUP_SILENT).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-        // Reply only where an SMS can go: one person, not a sender name; a group's (MMS) comes with group sending. It stays after a reply: more can follow
-        val single = participants.singleOrNull()
-        if (single != null && Addresses.canReply(single)) builder.addAction(replyAction(context, threadId, single))
+        // Reply where a message can go: one person or a group, not a sender name (a group's reply is a group MMS, SPEC §5.6). It stays after a reply: more can follow
+        if (participants.isNotEmpty() && participants.all { Addresses.canReply(it) }) builder.addAction(replyAction(context, threadId, participants.singleOrNull()))
         if (unread.isNotEmpty()) builder.addAction(markReadAction(context, threadId))
         manager.notify(TAG_CONVERSATION, threadId.toInt(), builder.build())
     }
 
     /** Reply (SPEC §5.12): the text typed in the notification, sent by [NotificationActions]; semantic, so the system and wearables know it. */
-    private fun replyAction(context: Context, threadId: Long, address: String): Notification.Action {
+    private fun replyAction(context: Context, threadId: Long, address: String?): Notification.Action {
         val input = RemoteInput.Builder(NotificationActions.KEY_REPLY).setLabel(context.getString(R.string.action_reply)).build()
         // Mutable: the system adds the typed text; explicit, to the app's own receiver. The thread and the address are in its data, which a fill-in can't change
         val intent = PendingIntent.getBroadcast(context, threadId.toInt(), NotificationActions.intent(context, NotificationActions.ACTION_REPLY, threadId, address), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -227,15 +226,19 @@ object MessageNotifications {
     }
 
     /** A reply to a declined call the provider wouldn't even keep: who it was for and its text, so it isn't lost silently. */
-    fun showReplyNotSent(context: Context, address: String, text: String) {
+    fun showReplyNotSent(context: Context, address: String, text: String) = showReplyNotSent(context, listOf(address).filter { it.isNotEmpty() }, text)
+
+    /** The same for several people (a group's reply, review: a group showed "Not sent to" with no one); none known: "Not sent". */
+    fun showReplyNotSent(context: Context, addresses: List<String>, text: String) {
+        val title = if (addresses.isEmpty()) context.getString(R.string.label_not_sent) else context.getString(R.string.title_not_sent_to, addresses.joinToString(", ") { formatAddress(context, it) })
         val notification = Notification.Builder(context, CHANNEL_FAILED)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.title_not_sent_to, formatAddress(context, address)))
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_ERROR)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(TAG_REPLY_NOT_SENT, address.hashCode(), notification)
+        context.getSystemService(NotificationManager::class.java).notify(TAG_REPLY_NOT_SENT, addresses.joinToString(",").hashCode(), notification)
     }
 
     fun cancelNotSent(context: Context, threadId: Long) {

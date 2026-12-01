@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.MmsSettings
+import sh.hnet.messages.SendingSettings
 import sh.hnet.messages.contacts.Person
 import sh.hnet.messages.data.ConversationSim
 import sh.hnet.messages.data.Conversations
@@ -60,6 +61,7 @@ import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.ConversationLayout
 import sh.hnet.messages.model.Counter
+import sh.hnet.messages.model.GroupSend
 import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.MmsLimits
 import sh.hnet.messages.model.MmsPacking
@@ -99,8 +101,11 @@ data class ConversationState(
 ) {
     val group: Boolean get() = addresses.size > 1
 
-    /** The composer shows for one participant who can be answered (SPEC §5.3.8); a group's MMS composer comes with MMS. */
-    val canWrite: Boolean get() = addresses.size == 1 && Addresses.canReply(addresses.single())
+    /** The composer shows when everyone in the conversation can be answered (SPEC §5.3.8: not a sender name); a group too (SPEC §5.6). */
+    val canWrite: Boolean get() = addresses.isNotEmpty() && addresses.all { Addresses.canReply(it) }
+
+    /** Something was written here already: a group with messages is answered as a group ([GroupSend]). */
+    val hasMessages: Boolean get() = items.any { it is ConversationItem.Bubble }
 }
 
 /**
@@ -149,6 +154,8 @@ data class ComposerState(
     val tooLarge: OutgoingAttachment? = null,
     val scaled: Boolean = false,
     val limits: MmsLimits = MmsLimits(),
+    val send: GroupSend = GroupSend.ONE,
+    val people: Int = 1,
 )
 
 /** What the composer says in a snackbar. */
@@ -254,16 +261,29 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         // Forgotten once the viewer has gone: a later opening must not start from an old list (review: wrong first page, or closed at once)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
 
+    /** How a message here goes (SPEC §5.6): to one person, one group MMS, or each their own. */
+    private val groupSend: StateFlow<GroupSend> = combine(state, app.preferences.sending.map { it.separateSms }.distinctUntilChanged(), limits) { state, separate, limits ->
+        GroupSend.of(state.addresses.size, state.hasMessages, separate, limits.groupMms)
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroupSend.ONE)
+
+    /** How a message goes right now, read fresh (Send can't wait for [groupSend], which follows the screen only while it's watched – review). */
+    private fun groupSendNow(): GroupSend = GroupSend.of(state.value.addresses.size, state.value.hasMessages, sendingSettings.value.separateSms, limits.value.groupMms)
+
+    /** Settings › Sending as last read. */
+    private val sendingSettings = app.preferences.sending.stateIn(viewModelScope, SharingStarted.Eagerly, SendingSettings())
+
     val composer: StateFlow<ComposerState> = combine(
         snapshotFlow { field.text.toString() },
         snapshotFlow { subject.text.toString() },
         app.preferences.sending,
         attachments,
         limits,
-    ) { text, subjectText, settings, attached, limits ->
+    ) { text, subjectText, settings, attached, limits -> ComposerInputs(text, subjectText, settings, attached, limits) }.combine(groupSend) { inputs, send ->
+        val (text, subjectText, settings, attached, limits) = inputs
         val outgoing = SmsCounting.outgoing(text, settings.withoutPolish, emergency = false)
         val length = SmsSender.length(outgoing)
-        val mms = isMms(text, subjectText, attached, limits)
+        // A group MMS is an MMS whatever it holds; separate messages are each as their content makes them
+        val mms = isMms(text, subjectText, attached, limits) || send == GroupSend.GROUP_MMS
         ComposerState(
             counter = when {
                 !settings.partCounter -> null
@@ -278,6 +298,8 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
             tooLarge = attached.firstOrNull { it.tooLarge },
             scaled = attached.any { it.scaled },
             limits = limits,
+            send = send,
+            people = state.value.addresses.size,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -458,10 +480,22 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
      */
     fun send(chosen: Int? = null) {
         val text = field.text.toString()
+        // Several people (SPEC §5.6): one group MMS, or each their own message
+        when (groupSendNow()) {
+            GroupSend.GROUP_MMS -> {
+                sendMms(chosen)
+                return
+            }
+            GroupSend.SEPARATE -> {
+                sendSeparately(chosen)
+                return
+            }
+            GroupSend.ONE -> Unit
+        }
         val address = state.value.addresses.singleOrNull() ?: return
         // From what the composer holds now, not its last computed state, which may lag a moment behind (review)
         if (isMms(text, subject.text.toString(), attachments.value, limits.value)) {
-            sendMms(address, chosen)
+            sendMms(chosen)
             return
         }
         if (text.isBlank() || !Addresses.canReply(address)) return
@@ -490,16 +524,17 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
     /**
      * Sends what the composer holds as MMS (SPEC §5.4.4, §5.4.6): split into as many as the attachments need, the text and the subject with the first; asked for a SIM as an SMS is. An attachment too large for any MMS stops it, said in a snackbar.
      */
-    private fun sendMms(address: String, chosen: Int?) {
+    private fun sendMms(chosen: Int?) {
         val attachedNow = attachments.value
         if (attachedNow.any { it.tooLarge }) {
             notes.tryEmit(ComposerNote.TOO_LARGE)
             return
         }
-        if (!Addresses.canReply(address) || preparing.value > 0) return
+        val everyone = state.value.addresses
+        if (everyone.isEmpty() || !everyone.all { Addresses.canReply(it) } || preparing.value > 0) return
         if (field.text.isBlank() && attachedNow.isEmpty() && subject.text.isBlank()) return
         val simNow = sim.value
-        if (chosen == null && simNow.known && simNow.sims.size >= 2 && simNow.current == null && !app.sender.isEmergency(address)) {
+        if (chosen == null && simNow.known && simNow.sims.size >= 2 && simNow.current == null && everyone.none { app.sender.isEmergency(it) }) {
             askingSim.value = true
             return
         }
@@ -519,6 +554,8 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
             runCatching { app.drafts.delete(before) }
             // The thread asked for right before writing, as for an SMS: a conversation whose messages were all deleted lost its thread
             val threadId = runCatching { app.store.threadFor(addresses.toSet()) }.getOrNull()
+            // Not to oneself: the own number may be among a group's people
+            val to = runCatching { Sims.withoutOwn(app, addresses) }.getOrDefault(addresses)
             // What the provider refused goes back into the composer (or its draft), with its files: nothing is lost (review)
             var keptText = ""
             var keptSubject: String? = null
@@ -526,7 +563,7 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
             packs.forEachIndexed { index, pack ->
                 val first = index == 0
                 val items = pack.map { attached[it] }
-                val sent = threadId != null && app.mmsSender.send(threadId, addresses, if (first) text else "", if (first) subjectText else null, items, subId) != null
+                val sent = threadId != null && app.mmsSender.send(threadId, to, if (first) text else "", if (first) subjectText else null, items, subId) != null
                 if (sent) {
                     items.forEach { OutgoingFiles.remove(app, it) }
                 } else {
@@ -556,6 +593,81 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
                     saveDraft()
                 }
             }
+        }
+    }
+
+    /** Separate messages written (SPEC §5.6): to how many, and for how many they couldn't be (theirs wait as drafts); the screen goes back to the list, saying so. */
+    data class SeparateResult(val sent: Int, val failed: Int)
+
+    /** Each person's message gone (separate SMS, SPEC §5.6): the screen goes back to the list, saying to how many. */
+    val sentSeparately = MutableSharedFlow<SeparateResult>(extraBufferCapacity = 1)
+
+    /**
+     * Separate messages (SPEC §5.6, owner, 1 Dec 2026): what the composer holds goes to each person on their own – an SMS, or MMS when it has attachments or a subject – into their one-to-one conversation, where their replies come too; this conversation has none of it, so the screen goes back to the list ([sentSeparately]). One that can't even be written is said as "not saved", the others go.
+     */
+    private fun sendSeparately(chosen: Int?) {
+        val attachedNow = attachments.value
+        if (attachedNow.any { it.tooLarge }) {
+            notes.tryEmit(ComposerNote.TOO_LARGE)
+            return
+        }
+        val everyone = state.value.addresses
+        if (everyone.size < 2 || !everyone.all { Addresses.canReply(it) } || preparing.value > 0) return
+        val rawText = field.text.toString()
+        val rawSubject = subject.text.toString()
+        if (rawText.isBlank() && attachedNow.isEmpty() && rawSubject.isBlank()) return
+        val simNow = sim.value
+        if (chosen == null && simNow.known && simNow.sims.size >= 2 && simNow.current == null && everyone.none { app.sender.isEmergency(it) }) {
+            askingSim.value = true
+            return
+        }
+        // The SIM asked for here, else each person's own (their conversation's, the default): the group's fallback would override what someone is always written with (review)
+        val subId = chosen
+        val mms = isMms(rawText, rawSubject, attachedNow, limits.value)
+        val text = mmsText(rawText)
+        val subjectText = mmsSubject(rawSubject)
+        val packs = packs(rawText, rawSubject, attachedNow, limits.value)
+        field.clearText()
+        subject.clearText()
+        attachments.value = emptyList()
+        val before = thread.value
+        app.appScope.launch(Dispatchers.IO) {
+            runCatching { app.drafts.delete(before) }
+            val people = runCatching { Sims.withoutOwn(app, everyone) }.getOrDefault(everyone)
+            val failed = ArrayList<String>()
+            people.forEach { address ->
+                val went = if (mms) {
+                    val threadId = runCatching { app.store.threadFor(setOf(address)) }.getOrNull()
+                    threadId != null && packs.withIndex().all { (index, pack) ->
+                        val first = index == 0
+                        runCatching { app.mmsSender.send(threadId, listOf(address), if (first) text else "", if (first) subjectText else null, pack.map { attachedNow[it] }, subId) }.getOrNull() != null
+                    }
+                } else {
+                    runCatching { app.sender.send(address, rawText, subId) }.getOrNull() != null
+                }
+                if (!went) failed += address
+            }
+            if (failed.size == people.size) {
+                // Nothing went: all of it back in the composer, kept as the draft, the screen stays (review: it said "Sent" and lost it)
+                notes.tryEmit(ComposerNote.NOT_SAVED)
+                withContext(Dispatchers.Main) {
+                    if (rawText.isNotBlank() && field.text.isBlank()) field.setTextAndPlaceCursorAtEnd(rawText)
+                    if (subjectText != null && subject.text.isEmpty()) subject.setTextAndPlaceCursorAtEnd(subjectText)
+                    attachments.update { attachedNow + it }
+                    saveDraft()
+                }
+                return@launch
+            }
+            // Someone's couldn't be written: what they should have got waits as the draft of their own conversation, with its files
+            failed.forEach { address ->
+                runCatching {
+                    val threadId = app.store.threadFor(setOf(address))
+                    app.drafts.put(Draft.of(threadId, rawText, listOf(address), subjectText, if (attachedNow.isEmpty()) "" else Json.encodeToString(attachedNow)))
+                }
+            }
+            // Each MMS took its own copy of the files when it was written; drafts left for someone keep theirs
+            if (failed.isEmpty()) attachedNow.forEach { OutgoingFiles.remove(app, it) }
+            sentSeparately.tryEmit(SeparateResult(people.size - failed.size, failed.size))
         }
     }
 
@@ -802,3 +914,6 @@ private fun sendable(attached: List<OutgoingAttachment>): List<OutgoingAttachmen
 /** What the text and the subject take in the first MMS. */
 private fun firstBytes(text: String, subject: String): Long =
     mmsText(text).toByteArray(Charsets.UTF_8).size.toLong() + (mmsSubject(subject)?.toByteArray(Charsets.UTF_8)?.size ?: 0)
+
+/** The composer's inputs before how the message goes is added (a flow combines five at most). */
+private data class ComposerInputs(val text: String, val subject: String, val settings: SendingSettings, val attached: List<OutgoingAttachment>, val limits: MmsLimits)

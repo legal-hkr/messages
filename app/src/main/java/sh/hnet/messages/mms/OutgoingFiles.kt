@@ -241,6 +241,7 @@ object OutgoingFiles {
             CarrierConfigManager.KEY_MMS_SUBJECT_MAX_LENGTH_INT,
             CarrierConfigManager.KEY_MMS_SMS_TO_MMS_TEXT_THRESHOLD_INT,
             CarrierConfigManager.KEY_MMS_ALLOW_ATTACH_AUDIO_BOOL,
+            CarrierConfigManager.KEY_MMS_GROUP_MMS_ENABLED_BOOL,
         )
         val defaults = MmsLimits()
         if (config == null) {
@@ -253,6 +254,7 @@ object OutgoingFiles {
                 subjectMax = config.getInt(CarrierConfigManager.KEY_MMS_SUBJECT_MAX_LENGTH_INT, defaults.subjectMax).takeIf { it > 0 } ?: defaults.subjectMax,
                 textThreshold = config.getInt(CarrierConfigManager.KEY_MMS_SMS_TO_MMS_TEXT_THRESHOLD_INT, defaults.textThreshold),
                 audio = config.getBoolean(CarrierConfigManager.KEY_MMS_ALLOW_ATTACH_AUDIO_BOOL, defaults.audio),
+                groupMms = config.getBoolean(CarrierConfigManager.KEY_MMS_GROUP_MMS_ENABLED_BOOL, defaults.groupMms),
             )
         }
     } catch (_: Exception) {

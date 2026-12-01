@@ -175,6 +175,13 @@ fun MessagesApp(request: OpenRequest?) {
             openConversation(stack, threadId)
         }
     }
+    // Several recipients (SPEC §5.5 Next): their conversation, the existing one if there is one
+    val messageGroup: (List<String>) -> Unit = { numbers ->
+        if (opening?.isActive != true) opening = scope.launch {
+            val threadId = withContext(Dispatchers.IO) { runCatching { app.store.threadFor(numbers.toSet()) }.getOrNull() } ?: return@launch
+            openConversation(stack, threadId)
+        }
+    }
 
     CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars, LocalSnackbarLift provides snackbarLift, LocalSnackbarRaise provides snackbarRaise) {
         Scaffold(
@@ -211,11 +218,24 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.NewConversation> {
                         val model = viewModel { NewConversationViewModel(app, createSavedStateHandle()) }
                         // The conversation takes this page's place: Back from it returns to the list
-                        NewConversationScreen(model, onBack = back, onPick = messageNumber)
+                        NewConversationScreen(model, onBack = back, onPick = messageNumber, onPickMany = messageGroup)
                     }
                     entry<Screen.Conversation> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
-                        ConversationScreen(model, onBack = back, onOpenDetails = { stack.add(Screen.Details(key.threadId)) }, onMessageNumber = messageNumber, onDelete = deleteWithUndo, onOpenSendingSettings = { stack.add(Screen.SettingsSending) })
+                        ConversationScreen(
+                            model,
+                            onBack = back,
+                            onOpenDetails = { stack.add(Screen.Details(key.threadId)) },
+                            onMessageNumber = messageNumber,
+                            onDelete = deleteWithUndo,
+                            onOpenSendingSettings = { stack.add(Screen.SettingsSending) },
+                            onSentSeparately = { result ->
+                                // Only this conversation leaves: a page opened over it meanwhile stays (review)
+                                if (stack.lastOrNull() == key) back()
+                                val said = if (result.failed == 0) app.getString(R.string.msg_sent_separately, result.sent) else app.getString(R.string.msg_sent_separately_partly, result.sent, result.failed)
+                                scope.launch { snackbars.showSnackbar(said, duration = SnackbarDuration.Short) }
+                            },
+                        )
                     }
                     entry<Screen.Details> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }

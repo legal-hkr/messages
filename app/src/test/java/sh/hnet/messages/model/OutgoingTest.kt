@@ -95,6 +95,18 @@ class OutgoingTest {
     }
 
     @Test
+    fun aGroupIsAnsweredAsOneUnlessNewAndSeparate() {
+        assertEquals(GroupSend.ONE, GroupSend.of(1, hasMessages = false, separateSetting = true, carrierGroupMms = true))
+        // A new conversation with several people follows the setting
+        assertEquals(GroupSend.GROUP_MMS, GroupSend.of(3, hasMessages = false, separateSetting = false, carrierGroupMms = true))
+        assertEquals(GroupSend.SEPARATE, GroupSend.of(3, hasMessages = false, separateSetting = true, carrierGroupMms = true))
+        // Someone's group MMS is answered to the group, whatever the setting
+        assertEquals(GroupSend.GROUP_MMS, GroupSend.of(3, hasMessages = true, separateSetting = true, carrierGroupMms = true))
+        // A carrier without group MMS: always separate
+        assertEquals(GroupSend.SEPARATE, GroupSend.of(3, hasMessages = true, separateSetting = false, carrierGroupMms = false))
+    }
+
+    @Test
     fun draftsKeepTheirAttachments() {
         val attached = listOf(
             OutgoingAttachment("a", AttachmentKind.PHOTO, "image/jpeg", "IMG_1.jpg", 81_000, scaled = true, file = "12/a", width = 640, height = 480),

@@ -233,6 +233,17 @@
     <string name="content_description_record_voice">Record a voice note</string>
     <string name="content_description_stop_recording">Stop recording</string>
     <string name="content_description_delete_voice">Delete voice note</string>
+    <string name="hint_group_mms">Group MMS message</string>
+    <string name="hint_separate_sms">Separate SMS (people: %1$d)</string>
+    <string name="msg_sent_separately">Sent (people: %1$d)</string>
+    <string name="msg_sent_separately_partly">Sent (people: %1$d). The rest (people: %2$d) wait as drafts in their conversations.</string>
+    <string name="title_several_people">Messages to several people</string>
+    <string name="label_mode_group_mms">Group MMS</string>
+    <string name="desc_mode_group_mms">Everyone sees everyone’s replies.</string>
+    <string name="label_mode_separate_sms">Separate SMS</string>
+    <string name="desc_mode_separate_sms">Everyone gets their own message, and replies arrive in separate conversations.</string>
+    <string name="content_description_add_recipient">Add recipient</string>
+    <string name="content_description_remove_recipient">Remove %1$s</string>
     <string name="msg_microphone_off">The app has no access to the microphone.</string>
     <string name="msg_recording_failed">Couldn’t start recording. The microphone may be in use.</string>
     <string name="content_description_show_hdr">Show in HDR</string>

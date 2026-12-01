@@ -130,7 +130,7 @@ import sh.hnet.messages.ui.viewer.ViewerHost
  * @param onDelete Deletes messages (keys) with Undo; the shell's snackbar says [String]
  */
 @Composable
-fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit) {
+fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
@@ -151,6 +151,9 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
         model.setVisible(true)
         onPauseOrDispose { model.setVisible(false) }
     }
+    // Separate messages gone (SPEC §5.6): nothing of them is here, so back to the list, which says to how many
+    val sentSeparatelyNow by rememberUpdatedState(onSentSeparately)
+    LaunchedEffect(model) { model.sentSeparately.collect { sentSeparatelyNow(it) } }
     // The selection (SPEC §5.3.6), by key; Back leaves it first
     var selectedKeys by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // Select all: every message, also those read after it was tapped (the rest of the conversation is read for it)

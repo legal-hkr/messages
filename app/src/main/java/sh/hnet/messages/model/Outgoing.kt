@@ -34,6 +34,7 @@ data class OutgoingAttachment(
  *
  * @param textThreshold An SMS of more parts than this goes as an MMS; 0 or less never (the carrier says nothing)
  * @param audio The carrier takes audio in an MMS (Orange: yes); without it no voice notes (SPEC §4.5: the mic hidden)
+ * @param groupMms The carrier takes group MMS (Orange: yes); without it messages to several people go as separate SMS (SPEC §5.6)
  */
 data class MmsLimits(
     val maxBytes: Int = 300 * 1024,
@@ -42,6 +43,7 @@ data class MmsLimits(
     val subjectMax: Int = 40,
     val textThreshold: Int = -1,
     val audio: Boolean = true,
+    val groupMms: Boolean = true,
 ) {
     /** What the attachments of one MMS may take: the limit less room for its headers, addresses, layout and text parts. */
     val budget: Long get() = (maxBytes - OVERHEAD).toLong().coerceAtLeast(1)
@@ -159,4 +161,28 @@ object VoiceNotes {
 
     /** How long a note of [quality] may run within [budget] bytes – one MMS, alone: Orange's 292 KB take about 1:30 in AAC, 3:00 in AMR-NB. */
     fun limitMs(budget: Long, quality: VoiceQuality): Long = (budget * FILL * 8 * 1000 / quality.bitrate).toLong()
+}
+
+/** How a message to the conversation's people goes (SPEC §5.6, W8). */
+enum class GroupSend {
+    /** One person: as SMS or MMS by its content. */
+    ONE,
+
+    /** One MMS to everyone: replies come back to the group. */
+    GROUP_MMS,
+
+    /** Each person their own message, in their own conversation, where the replies come too. */
+    SEPARATE;
+
+    companion object {
+        /**
+         * For a conversation of [people]: separate only for a new one – no messages yet (a new conversation with several recipients) – in Settings › Sending's separate mode, or wherever the carrier has no group MMS. An existing group (someone's group MMS) is always answered as one (owner, 1 Dec 2026: the reply goes where the conversation is).
+         */
+        fun of(people: Int, hasMessages: Boolean, separateSetting: Boolean, carrierGroupMms: Boolean): GroupSend = when {
+            people <= 1 -> ONE
+            !carrierGroupMms -> SEPARATE
+            separateSetting && !hasMessages -> SEPARATE
+            else -> GROUP_MMS
+        }
+    }
 }
