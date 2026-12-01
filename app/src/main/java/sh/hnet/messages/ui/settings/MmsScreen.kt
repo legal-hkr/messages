@@ -1,25 +1,50 @@
 package sh.hnet.messages.ui.settings
 
+import android.telephony.SubscriptionManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.MmsSettings
 import sh.hnet.messages.R
+import sh.hnet.messages.mms.OutgoingFiles
+import sh.hnet.messages.model.MmsLimits
+import sh.hnet.messages.model.PictureSize
 import sh.hnet.messages.ui.components.SettingsGroup
+import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsPage
 import sh.hnet.messages.ui.components.SettingsSwitchRow
+import sh.hnet.messages.ui.components.SingleChoiceDialog
 
-/** Settings › MMS (SPEC §5.17.2): automatic download (on), and in roaming (off: data abroad can cost more). */
+/**
+ * Settings › MMS (SPEC §5.17.2): automatic download (on), and in roaming (off: data abroad can cost more); the size of sent pictures (owner, 1 Dec 2026: the best that fits by default, 1024 × 768, 800 × 600, or the compatibility mode – the carrier's box, its numbers shown from the default SIM's configuration).
+ */
 @Composable
 fun MmsScreen(onBack: () -> Unit) {
-    val app = LocalContext.current.applicationContext as MessagesApplication
+    val context = LocalContext.current
+    val app = context.applicationContext as MessagesApplication
     val settings by app.preferences.mms.collectAsStateWithLifecycle(MmsSettings())
     val scope = rememberCoroutineScope()
+    var choosingSize by rememberSaveable { mutableStateOf(false) }
+    val limits by produceState(MmsLimits()) { value = withContext(Dispatchers.IO) { OutgoingFiles.limits(app, SubscriptionManager.getDefaultSmsSubscriptionId()) } }
+    val sizeLabel: @Composable (PictureSize) -> String = { size ->
+        when (size) {
+            PictureSize.BEST -> stringResource(R.string.label_picture_size_best)
+            PictureSize.COMPATIBLE -> PictureSize.COMPATIBLE.box(limits).let { (long, short) -> stringResource(R.string.label_picture_size_compatible, long, short) }
+            else -> size.box(limits).let { (long, short) -> stringResource(R.string.label_picture_box, long, short) }
+        }
+    }
     SettingsPage(title = stringResource(R.string.title_mms), onBack = onBack) {
         SettingsGroup {
             row { shapes ->
@@ -29,5 +54,25 @@ fun MmsScreen(onBack: () -> Unit) {
                 SettingsSwitchRow(shapes, R.drawable.ic_public, stringResource(R.string.label_mms_in_roaming), settings.inRoaming, { scope.launch { app.preferences.setMmsInRoaming(it) } }, stringResource(R.string.desc_mms_in_roaming), enabled = settings.autoDownload)
             }
         }
+        SettingsGroup {
+            row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_photo, stringResource(R.string.label_picture_size), sizeLabel(settings.pictureSize)) { choosingSize = true }
+            }
+        }
+    }
+    if (choosingSize) {
+        SingleChoiceDialog(
+            title = AnnotatedString(stringResource(R.string.label_picture_size)),
+            options = PictureSize.entries,
+            initial = settings.pictureSize,
+            label = sizeLabel,
+            confirmLabel = stringResource(R.string.button_set),
+            onConfirm = { size ->
+                choosingSize = false
+                scope.launch { app.preferences.setMmsPictureSize(size) }
+            },
+            onDismiss = { choosingSize = false },
+            description = stringResource(R.string.msg_picture_size),
+        )
     }
 }

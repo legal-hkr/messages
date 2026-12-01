@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -566,7 +567,11 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         }
         val folder = thread.value
         val now = limits.value
-        prepare(taken.size, then) { taken.mapNotNull { uri -> OutgoingFiles.add(app, folder, uri, now, type).also { if (it == null) notes.tryEmit(ComposerNote.UNREADABLE) } } }
+        prepare(taken.size, then) {
+            // Settings › MMS › Picture size, as it is when they are added
+            val pictures = app.preferences.mms.first().pictureSize
+            taken.mapNotNull { uri -> OutgoingFiles.add(app, folder, uri, now, pictures, type).also { if (it == null) notes.tryEmit(ComposerNote.UNREADABLE) } }
+        }
     }
 
     /** A contact chosen in the contact picker, as its vCard. */
@@ -578,7 +583,7 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
     }
 
     /** Prepares attachments in the app's scope: Back right after picking doesn't lose them – the draft is saved again once they are there (review). [then] after, whatever came of it. */
-    private fun prepare(count: Int, then: () -> Unit = {}, work: () -> List<OutgoingAttachment>) {
+    private fun prepare(count: Int, then: () -> Unit = {}, work: suspend () -> List<OutgoingAttachment>) {
         preparing.update { it + count }
         app.appScope.launch(Dispatchers.IO) {
             try {

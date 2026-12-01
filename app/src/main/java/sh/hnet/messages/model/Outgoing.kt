@@ -46,15 +46,41 @@ data class MmsLimits(
     }
 }
 
+/**
+ * How large an MMS's pictures are made (Settings › MMS › Picture size, owner, 1 Dec 2026: MMS are mostly free now, so as good as the user's choice allows): the box a picture is scaled into, in its own orientation; within it the best that fits the carrier's size limit at JPEG 95.
+ */
+enum class PictureSize(private val long: Int, private val short: Int) {
+    /** As large as the size limit takes at good quality, up to 1600 × 1200 (or the carrier's box, when larger). The default. */
+    BEST(1600, 1200),
+    LARGE(1024, 768),
+    MEDIUM(800, 600),
+
+    /** The carrier's box (Orange: 640 × 480), for older phones: what AOSP Messaging sends. */
+    COMPATIBLE(0, 0);
+
+    /** The box for [limits]' carrier: long side first. */
+    fun box(limits: MmsLimits): Pair<Int, Int> {
+        val carrierLong = maxOf(limits.maxWidth, limits.maxHeight)
+        val carrierShort = minOf(limits.maxWidth, limits.maxHeight)
+        return when (this) {
+            COMPATIBLE -> carrierLong to carrierShort
+            BEST -> maxOf(long, carrierLong) to maxOf(short, carrierShort)
+            else -> long to short
+        }
+    }
+}
+
 /** Sending with attachments (LOGIKA §8): pictures scaled to the carrier's box, several MMS when they don't fit in one. No Android, tested on the JVM. */
 object MmsPacking {
     /**
      * The size a picture of [width] × [height] is scaled to: within the carrier's box turned to the picture's own orientation (640 × 480 takes a portrait photo as 480 × 640), never enlarged.
      */
-    fun pictureSize(width: Int, height: Int, limits: MmsLimits): Pair<Int, Int> {
+    fun pictureSize(width: Int, height: Int, limits: MmsLimits): Pair<Int, Int> = pictureSize(width, height, PictureSize.COMPATIBLE.box(limits))
+
+    /** The same within a box of [box] (long side first), as [PictureSize.box] gives it. */
+    fun pictureSize(width: Int, height: Int, box: Pair<Int, Int>): Pair<Int, Int> {
         if (width <= 0 || height <= 0) return width to height
-        val long = maxOf(limits.maxWidth, limits.maxHeight)
-        val short = minOf(limits.maxWidth, limits.maxHeight)
+        val (long, short) = box
         val (boxW, boxH) = if (width >= height) long to short else short to long
         val scale = minOf(1.0, boxW.toDouble() / width, boxH.toDouble() / height)
         return (width * scale).toInt().coerceAtLeast(1) to (height * scale).toInt().coerceAtLeast(1)
@@ -96,11 +122,11 @@ object MmsPacking {
 
     private fun Long.toIntBytes(): Int = coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 
-    /** The JPEG qualities a picture is tried at, until it fits (LOGIKA §8: from 90 down by 10). */
-    val QUALITIES = listOf(90, 80, 70, 60, 50)
+    /** A picture's JPEG quality (owner, 1 Dec 2026: as an iPhone's, whose 800 × 600 take about 190 KB and look good): it is made smaller rather than worse. */
+    const val QUALITY = 95
 
-    /** How much smaller a picture is made each time the lowest quality still doesn't fit. */
-    const val SHRINK = 0.75
+    /** How much smaller a picture is made each time it doesn't fit at [QUALITY]. */
+    const val SHRINK = 0.9
 
     /** Attachments at most in one message (SPEC §5.4.6). */
     const val MAX_ATTACHMENTS = 10

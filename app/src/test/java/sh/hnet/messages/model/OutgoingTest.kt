@@ -20,6 +20,18 @@ class OutgoingTest {
     }
 
     @Test
+    fun pictureSizesGiveTheirBoxes() {
+        assertEquals(640 to 480, PictureSize.COMPATIBLE.box(orange))
+        assertEquals(800 to 600, PictureSize.MEDIUM.box(orange))
+        assertEquals(1024 to 768, PictureSize.LARGE.box(orange))
+        assertEquals(1600 to 1200, PictureSize.BEST.box(orange))
+        // A carrier allowing more than the best's box: its own (the emulator's 2592 × 1944)
+        assertEquals(2592 to 1944, PictureSize.BEST.box(MmsLimits(maxWidth = 2592, maxHeight = 1944)))
+        // A 12 MP portrait photo in the best box: 1200 × 1600
+        assertEquals(1200 to 1600, MmsPacking.pictureSize(3000, 4000, PictureSize.BEST.box(orange)))
+    }
+
+    @Test
     fun attachmentsThatFitGoInOneMms() {
         assertEquals(listOf(listOf(0, 1, 2)), MmsPacking.pack(listOf(80_000L, 90_000L, 70_000L), first = 200, budget = orange.budget))
     }

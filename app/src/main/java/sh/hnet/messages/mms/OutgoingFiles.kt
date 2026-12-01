@@ -27,6 +27,7 @@ import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.MmsLimits
 import sh.hnet.messages.model.MmsPacking
 import sh.hnet.messages.model.OutgoingAttachment
+import sh.hnet.messages.model.PictureSize
 
 /**
  * The attachments of messages being written (SPEC §5.4.6, LOGIKA §8), each conversation's in its own folder of the app's files (`files/outgoing/<thread>/`, kept with the draft until sent or removed): a picture decoded (HEIC too) and scaled to the carrier's box, encoded as JPEG at a stepped quality until it fits one MMS – its EXIF, with any location, doesn't go along –; a GIF that fits goes as it is (it moves); a video, a contact card or a file goes as it is, refused when it can't fit. Blocking: off the main thread.
@@ -44,7 +45,7 @@ object OutgoingFiles {
     /**
      * [uri] (a photo picker's, a file picker's, the keyboard's, the camera's) prepared for an MMS of [threadId]; null when it can't be read. [type] when the source doesn't say.
      */
-    fun add(context: Context, threadId: Long, uri: Uri, limits: MmsLimits, type: String? = null): OutgoingAttachment? = try {
+    fun add(context: Context, threadId: Long, uri: Uri, limits: MmsLimits, pictures: PictureSize, type: String? = null): OutgoingAttachment? = try {
         val resolver = context.contentResolver
         val mime = (resolver.getType(uri) ?: type ?: extensionType(uri.lastPathSegment)).lowercase().let { if (it == "image/jpg") "image/jpeg" else it }
         val name = displayName(resolver, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "attachment"
@@ -53,7 +54,7 @@ object OutgoingFiles {
         val dir = dir(context, threadId).apply { mkdirs() }
         val size = sizeOf(resolver, uri)
         val prepared = when {
-            kind == AttachmentKind.PHOTO && !(mime == "image/gif" && size != null && size <= limits.budget) -> picture(resolver, uri, dir, id, name, limits)
+            kind == AttachmentKind.PHOTO && !(mime == "image/gif" && size != null && size <= limits.budget) -> picture(resolver, uri, dir, id, name, limits, pictures)
             // Too large and not made smaller: kept only as a note, so the composer can say so
             size != null && size > limits.budget -> OutgoingAttachment(id, kind, mime, name, size, tooLarge = true)
             else -> copy(resolver, uri, dir, id, kind, mime, name, limits)
@@ -121,48 +122,68 @@ object OutgoingFiles {
     private const val CAPTURE_KEEP_MS = 60 * 60 * 1000L
 
     /**
-     * A picture made to fit (LOGIKA §8): scaled into the carrier's box in its own orientation, JPEG at 90, 80 … 50, and smaller by a quarter while even 50 is too large. A picture already inside the box and small enough is still encoded again, so its EXIF (and location) stays behind.
+     * A picture made to fit (LOGIKA §8, Settings › MMS › Picture size): scaled into the chosen box in its own orientation, JPEG at [MmsPacking.QUALITY], and a tenth smaller each time it doesn't fit the carrier's limit, so it is made smaller rather than worse (owner, 1 Dec 2026). Scaled with care: decoded at most twice the size, then halved with filtering and brought to the size at the end (one sampled step from 12 MP or 50 MP gave soft, jagged pictures). A picture already inside the box and small enough is still encoded again, so its EXIF (and location) stays behind.
      */
-    private fun picture(resolver: ContentResolver, uri: Uri, dir: File, id: String, name: String, limits: MmsLimits): OutgoingAttachment {
+    private fun picture(resolver: ContentResolver, uri: Uri, dir: File, id: String, name: String, limits: MmsLimits, pictures: PictureSize): OutgoingAttachment {
         var original = 0 to 0
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+        var target = 0 to 0
+        val box = pictures.box(limits)
+        val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             original = info.size.width to info.size.height
-            val (width, height) = MmsPacking.pictureSize(info.size.width, info.size.height, limits)
-            decoder.setTargetSize(width, height)
-            // Software: its pixels are compressed here
+            target = MmsPacking.pictureSize(info.size.width, info.size.height, box)
+            // Twice the size at most, for the filtered steps after; never above its own
+            val scale = minOf(1.0, 2.0 * target.first / info.size.width.coerceAtLeast(1))
+            if (scale < 1.0) decoder.setTargetSize((info.size.width * scale).roundToInt().coerceAtLeast(1), (info.size.height * scale).roundToInt().coerceAtLeast(1))
+            // Software: its pixels are scaled and compressed here
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        val file = File(dir, id)
-        var scale = 1.0
         // JPEG has no transparency: a sticker's or a logo's see-through parts on white, not black (review)
-        val opaque = if (bitmap.hasAlpha()) createBitmap(bitmap.width, bitmap.height).also { Canvas(it).apply { drawColor(Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) } } else bitmap
-        if (opaque !== bitmap) bitmap.recycle()
-        var current: Bitmap = opaque
+        val source = if (decoded.hasAlpha()) createBitmap(decoded.width, decoded.height).also { Canvas(it).apply { drawColor(Color.WHITE); drawBitmap(decoded, 0f, 0f, null) } } else decoded
+        if (source !== decoded) decoded.recycle()
+        // The decoder turns the picture upright: the target follows the source's shape
+        if ((source.width > source.height) != (target.first > target.second) && target.first != target.second) target = target.second to target.first
+        val file = File(dir, id)
+        var width = target.first
+        var height = target.second
         try {
             while (true) {
-                for (quality in MmsPacking.QUALITIES) {
-                    FileOutputStream(file).use { current.compress(Bitmap.CompressFormat.JPEG, quality, it) }
-                    if (file.length() <= limits.budget) {
-                        val scaled = current.width != original.first || current.height != original.second || quality < MmsPacking.QUALITIES.first()
-                        return OutgoingAttachment(id, AttachmentKind.PHOTO, JPEG, jpegName(name), file.length(), scaled = scaled, file = id, width = current.width, height = current.height)
-                    }
+                val picture = scaledDown(source, width, height)
+                try {
+                    FileOutputStream(file).use { picture.compress(Bitmap.CompressFormat.JPEG, MmsPacking.QUALITY, it) }
+                } finally {
+                    if (picture !== source) picture.recycle()
                 }
-                scale *= MmsPacking.SHRINK
-                val width = (opaque.width * scale).roundToInt()
-                val height = (opaque.height * scale).roundToInt()
+                if (file.length() <= limits.budget) {
+                    val upright = if ((source.width > source.height) == (original.first > original.second)) original else original.second to original.first
+                    val scaled = width != upright.first || height != upright.second
+                    return OutgoingAttachment(id, AttachmentKind.PHOTO, JPEG, jpegName(name), file.length(), scaled = scaled, file = id, width = width, height = height)
+                }
+                width = (width * MmsPacking.SHRINK).roundToInt()
+                height = (height * MmsPacking.SHRINK).roundToInt()
                 if (minOf(width, height) < MIN_SIDE) {
                     // Can't be made small enough: too large, said as such (not "couldn't read"), nothing of it kept
                     val tried = file.length()
                     file.delete()
                     return OutgoingAttachment(id, AttachmentKind.PHOTO, JPEG, jpegName(name), tried, tooLarge = true)
                 }
-                if (current !== opaque) current.recycle()
-                current = opaque.scale(width, height)
             }
         } finally {
-            if (current !== opaque) current.recycle()
-            opaque.recycle()
+            source.recycle()
         }
+    }
+
+    /** [source] at [width] × [height]: halved with filtering while it is twice as large or more, then scaled to the size; [source] itself when it is that size. */
+    private fun scaledDown(source: Bitmap, width: Int, height: Int): Bitmap {
+        var current = source
+        while (current.width / 2 >= width && current.height / 2 >= height) {
+            val half = current.scale(current.width / 2, current.height / 2, filter = true)
+            if (current !== source) current.recycle()
+            current = half
+        }
+        if (current.width == width && current.height == height) return current
+        val sized = current.scale(width, height, filter = true)
+        if (current !== source) current.recycle()
+        return sized
     }
 
     private fun copy(resolver: ContentResolver, uri: Uri, dir: File, id: String, kind: AttachmentKind, mime: String, name: String, limits: MmsLimits): OutgoingAttachment {

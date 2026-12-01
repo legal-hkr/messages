@@ -219,6 +219,11 @@
     <string name="desc_mms_auto_download">Downloads MMS as soon as they arrive. Otherwise they wait for Download.</string>
     <string name="label_mms_in_roaming">Roaming</string>
     <string name="desc_mms_in_roaming">Data abroad can cost more.</string>
+    <string name="label_picture_size">Picture size</string>
+    <string name="label_picture_size_best">Best</string>
+    <string name="label_picture_size_compatible">Compatibility mode (%1$d × %2$d)</string>
+    <string name="label_picture_box">%1$d × %2$d</string>
+    <string name="msg_picture_size">Pictures in MMS are scaled down to the chosen size, in the best quality the carrier’s limit allows. Compatibility mode uses the carrier’s size (for older phones).</string>
     <string name="label_number_with_type">%1$s, %2$s</string>
     <string name="action_save_to_gallery">Save to gallery</string>
     <string name="msg_saved_to_gallery">Saved to the gallery</string>
