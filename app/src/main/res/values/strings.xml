@@ -300,8 +300,8 @@
     <string name="desc_blocking">Blocked numbers</string>
     <string name="title_blocked_numbers">Blocked numbers</string>
     <string name="label_blocked_count">Numbers: %1$d</string>
-    <string name="msg_blocked_list_shared">The list is shared with Phone and other apps. Their messages and calls don’t come through.</string>
-    <string name="msg_blocking_needs_role">Blocking needs this app as the default SMS app.</string>
+    <string name="msg_blocked_list_shared">The same list applies in Dialer and other apps. Messages and calls from these numbers don’t come through.</string>
+    <string name="msg_blocking_needs_role">Blocking works only while this is the default SMS app.</string>
     <string name="msg_empty_blocked_numbers">No blocked numbers.</string>
     <string name="content_description_unblock">Unblock</string>
     <string name="button_add_number">Add number</string>

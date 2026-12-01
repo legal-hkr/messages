@@ -301,7 +301,7 @@
     <string name="desc_blocking">Zablokowane numery</string>
     <string name="title_blocked_numbers">Zablokowane numery</string>
     <string name="label_blocked_count">Numery: %1$d</string>
-    <string name="msg_blocked_list_shared">Lista jest wspólna z Telefonem i innymi aplikacjami. Wiadomości i połączenia z tych numerów nie docierają.</string>
+    <string name="msg_blocked_list_shared">Ta sama lista obowiązuje w Telefonie i innych aplikacjach. Wiadomości i połączenia z tych numerów nie docierają.</string>
     <string name="msg_blocking_needs_role">Blokowanie wymaga ustawienia tej aplikacji jako domyślnej aplikacji do SMS-ów.</string>
     <string name="msg_empty_blocked_numbers">Brak zablokowanych numerów.</string>
     <string name="content_description_unblock">Odblokuj</string>
