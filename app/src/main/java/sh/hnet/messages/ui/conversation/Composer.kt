@@ -3,8 +3,10 @@
 package sh.hnet.messages.ui.conversation
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -46,20 +48,24 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
@@ -80,13 +86,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import sh.hnet.messages.R
+import sh.hnet.messages.model.AttachmentKind
 import sh.hnet.messages.model.Counter
 import sh.hnet.messages.model.OutgoingAttachment
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.phone.PhoneProblem
+import sh.hnet.messages.ui.components.TooltipIconButton
 
 /**
- * The composer (SPEC §4.2, §5.4; SPEC-sim-and-composer §8): 12 dp from the sides and the bottom, as the bubbles and as Dialer's RTT field (owner, 29 Nov 2026; SPEC: 8 dp). One row – Attach's place (the attachment menu's button, [AttachMenu]), 8 dp, the field in a 24 dp pill on `surfaceContainerHigh`, growing to six lines, 8 dp, and Send with the part counter drawn around it ([PartRing], SPEC-part-counter) or the "MMS" badge on it. Above the row, only what applies: the attachments, the subject's field while the message is an MMS, and the line saying mobile data is off. Images from the keyboard arrive as attachments (SPEC §5.4.8). The SIM is in the top bar (SPEC-sim-and-composer).
+ * The composer (SPEC §4.2, §5.4; SPEC-sim-and-composer §8): 12 dp from the sides and the bottom, as the bubbles and as Dialer's RTT field (owner, 29 Nov 2026; SPEC: 8 dp). One row – Attach's place (the attachment menu's button, [AttachMenu]), 8 dp, the field in a 24 dp pill on `surfaceContainerHigh`, growing to six lines, 8 dp, and Send with the part counter drawn around it ([PartRing], SPEC-part-counter) or the "MMS" badge on it. Above the row, only what applies: the attachments and the subject's field while the message is an MMS. A voice note (SPEC §4.5) turns the row into the recorder and then its preview – Delete in Attach's place, the pill in the field's, Stop or Send – with nothing above it. Images from the keyboard arrive as attachments (SPEC §5.4.8). The SIM is in the top bar (SPEC-sim-and-composer).
  */
 @Composable
 fun Composer(
@@ -99,6 +107,10 @@ fun Composer(
     onFieldFocused: () -> Unit,
     onRemoveAttachment: (OutgoingAttachment) -> Unit,
     onKeyboardImages: (List<Uri>) -> Unit,
+    recording: ConversationViewModel.Recording?,
+    onMic: () -> Unit,
+    onStopRecording: () -> Unit,
+    onDeleteVoice: () -> Unit,
     onSend: () -> Unit,
     onChooseSim: (Sim) -> Unit,
     onDismissSimAsk: () -> Unit,
@@ -108,79 +120,186 @@ fun Composer(
     Column(modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Aligned with the field: past Attach and its 8 dp
         val fieldStart = Modifier.padding(start = 56.dp)
-        if (attachments.isNotEmpty() || adding > 0) Box(fieldStart) { AttachmentRow(attachments, adding, state, onRemoveAttachment) }
+        // A voice note recorded or recording: the row is the recorder or its preview, nothing above it (SPEC §4.5: the text goes in the next message)
+        val voice = voicePreview(attachments, field, subject)
+        val voiceMode = recording != null || voice != null
+        if (!voiceMode && (attachments.isNotEmpty() || adding > 0)) Box(fieldStart) { AttachmentRow(attachments, adding, state, onRemoveAttachment) }
         // The subject's field whenever the message is an MMS (owner, 1 Dec 2026: it isn't an attachment, so no menu item); one typed keeps it
-        if (state.mms || subject.text.isNotEmpty()) SubjectField(subject, state.limits, onFieldFocused, fieldStart)
+        if (!voiceMode && (state.mms || subject.text.isNotEmpty())) SubjectField(subject, state.limits, onFieldFocused, fieldStart)
         // 8 dp on both sides of the field (owner, 1 Dec 2026: the SPEC's 4 dp at Attach looked uneven); at Send the ring is drawn in them, so nothing moves when it shows
         Row(verticalAlignment = Alignment.Bottom) {
-            // Attach's place: the button itself is the attachment menu's, laid over it by the screen ([AttachMenu])
-            Spacer(Modifier.size(48.dp))
+            if (voiceMode) {
+                // Attach's place: Delete in the error color (SPEC §4.5; the attachment menu hides meanwhile) – the recording or the note, without asking
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    TooltipIconButton(R.drawable.ic_delete, stringResource(R.string.content_description_delete_voice), onDeleteVoice, colors = IconButtonDefaults.iconButtonColors(contentColor = colors.error))
+                }
+            } else {
+                // Attach's place: the button itself is the attachment menu's, laid over it by the screen ([AttachMenu])
+                Spacer(Modifier.size(48.dp))
+            }
             Spacer(Modifier.width(8.dp))
-            val placeholder = stringResource(if (state.mms) R.string.hint_mms_message else R.string.hint_text_message)
-            BasicTextField(
-                state = field,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                cursorBrush = SolidColor(colors.primary),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .background(colors.surfaceContainerHigh, RoundedCornerShape(24.dp))
-                    .onFocusChanged { if (it.isFocused) onFieldFocused() }
-                    // GIFs, stickers and pictures from the keyboard: attachments (SPEC §5.4.8)
-                    .contentReceiver { content ->
-                        if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
-                        val uris = ArrayList<Uri>()
-                        val rest = content.consume { item -> item.uri?.let(uris::add) != null }
-                        if (uris.isNotEmpty()) onKeyboardImages(uris)
-                        rest
-                    }
-                    .semantics { contentDescription = placeholder },
-                decorator = { inner ->
-                    // 12 dp above and below a 24 sp line: 48 dp, as Send
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
-                        inner()
+            when {
+                recording != null -> RecordingPill(recording.startedAt, recording.limitMs, Modifier.weight(1f))
+                voice != null -> VoicePreviewPill(voice, Modifier.weight(1f))
+                else -> MessageField(field, state, onFieldFocused, onKeyboardImages, Modifier.weight(1f))
+            }
+            Spacer(Modifier.width(8.dp))
+            Trailing(state, sim, adding, voice != null, recording != null, field, subject, attachments, onMic, onStopRecording, onSend, onChooseSim, onDismissSimAsk)
+        }
+    }
+}
+
+/** The message's field: a 24 dp pill on `surfaceContainerHigh`, growing to six lines; images from the keyboard arrive as attachments (SPEC §5.4.8). */
+@Composable
+private fun MessageField(field: TextFieldState, state: ComposerState, onFieldFocused: () -> Unit, onKeyboardImages: (List<Uri>) -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val placeholder = stringResource(if (state.mms) R.string.hint_mms_message else R.string.hint_text_message)
+    BasicTextField(
+        state = field,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .background(colors.surfaceContainerHigh, RoundedCornerShape(24.dp))
+            .onFocusChanged { if (it.isFocused) onFieldFocused() }
+            // GIFs, stickers and pictures from the keyboard: attachments (SPEC §5.4.8)
+            .contentReceiver { content ->
+                if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
+                val uris = ArrayList<Uri>()
+                val rest = content.consume { item -> item.uri?.let(uris::add) != null }
+                if (uris.isNotEmpty()) onKeyboardImages(uris)
+                rest
+            }
+            .semantics { contentDescription = placeholder },
+        decorator = { inner ->
+            // 12 dp above and below a 24 sp line: 48 dp, as Send
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                if (field.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
+                inner()
+            }
+        },
+    )
+}
+
+/** The voice note the composer shows as its preview: the message's one attachment, recorded in the app, with no text or subject beside it (review: any picked audio file took the composer over). */
+fun voicePreview(attachments: List<OutgoingAttachment>, field: TextFieldState, subject: TextFieldState): OutgoingAttachment? =
+    attachments.singleOrNull()?.takeIf { it.voice && it.kind == AttachmentKind.AUDIO && field.text.isEmpty() && subject.text.isEmpty() }
+
+/** What the trailing button is (SPEC §4.2): the mic on an empty composer, Send, or Stop while recording. */
+private enum class TrailingMode { MIC, SEND, STOP }
+
+/**
+ * The trailing button (SPEC §4.2, §4.5; the owner, 1 Dec 2026: a proper transition between the mic and Send): one button that changes – its icon crossfading (mic, send, stop), its container's color moving between `primaryContainer` (the mic) and `primary` (Send, Stop), and its shape from the circle to a 16 dp rounded square while recording, as Attach's open state. With Send come the part counter's ring ([PartRing]) and the MMS badge; the mic shows when the message is empty – no text, subject or attachment – and the carrier takes audio.
+ */
+@Composable
+private fun Trailing(
+    state: ComposerState,
+    sim: SimState,
+    adding: Int,
+    voicePreview: Boolean,
+    recording: Boolean,
+    field: TextFieldState,
+    subject: TextFieldState,
+    attachments: List<OutgoingAttachment>,
+    onMic: () -> Unit,
+    onStopRecording: () -> Unit,
+    onSend: () -> Unit,
+    onChooseSim: (Sim) -> Unit,
+    onDismissSimAsk: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val empty = field.text.isEmpty() && subject.text.isEmpty() && attachments.isEmpty() && adding == 0
+    val mode = when {
+        recording -> TrailingMode.STOP
+        !voicePreview && empty && state.limits.audio -> TrailingMode.MIC
+        else -> TrailingMode.SEND
+    }
+    val send = stringResource(R.string.content_description_send)
+    val record = stringResource(R.string.content_description_record_voice)
+    val stop = stringResource(R.string.content_description_stop_recording)
+    val parts = state.counter?.parts ?: 1
+    val partsSaid = if (parts > 1) pluralStringResource(R.plurals.content_description_parts, parts, parts) else ""
+    val mmsSaid = if (!state.mms) "" else if (state.mmsCount > 1) stringResource(R.string.label_mms_count, state.mmsCount) else stringResource(R.string.label_mms_badge)
+    val preparing = if (adding > 0) stringResource(R.string.label_preparing_attachments) else ""
+    // With the ring, Send's container shrinks inside its 48 dp to make room (owner, 29 Nov 2026); the icon and the touch target keep their size
+    val shrink by animateFloatAsState(if (state.counter != null && mode == TrailingMode.SEND) 1f else 0f, motion.defaultSpatialSpec(), label = "sendShrink")
+    val radius by animateDpAsState(if (mode == TrailingMode.STOP) 16.dp else 24.dp, motion.defaultSpatialSpec(), label = "trailingShape")
+    val density = LocalDensity.current
+    val inset = with(density) { (RING_ROOM * shrink).toPx() }
+    val corner = with(density) { radius.toPx() }
+    val shape = remember(inset, corner) {
+        GenericShape { size, _ ->
+            val box = Rect(inset, inset, size.width - inset, size.height - inset)
+            addRoundRect(RoundRect(box, CornerRadius(corner.coerceAtMost(box.minDimension / 2))))
+        }
+    }
+    // A second tap meant for what the button was a moment ago (a double tap on Stop would send the note unheard) is let go (review)
+    var changedAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(mode) { changedAt = SystemClock.uptimeMillis() }
+    // The theme's slow effects for the color and its default spatial motion for the icon: the fast ones (the first try) read as one button swapped for another (owner's test, 1 Dec 2026)
+    val container by animateColorAsState(if (mode == TrailingMode.MIC) colors.primaryContainer else colors.primary, motion.slowEffectsSpec(), label = "trailingContainer")
+    val content by animateColorAsState(if (mode == TrailingMode.MIC) colors.onPrimaryContainer else colors.onPrimary, motion.slowEffectsSpec(), label = "trailingContent")
+    // Nothing above the row (SPEC-sim-and-composer §8): the SIM is in the top bar; Send asks for one only when nothing tells (§5)
+    Box {
+        PartRing(state.counter.takeIf { mode == TrailingMode.SEND }, badge = !state.mms) {
+            // No SIM to send with: Send off, and why (SPEC §5.18); attachments still being prepared: off until they are
+            val blocked = if (sim.blocked) stringResource(if (sim.problem == PhoneProblem.SIM_LOCKED) R.string.title_sim_locked else R.string.title_no_sim) else ""
+            FilledIconButton(
+                onClick = {
+                    if (SystemClock.uptimeMillis() - changedAt < MODE_SETTLE_MS) return@FilledIconButton
+                    when (mode) {
+                        TrailingMode.MIC -> onMic()
+                        TrailingMode.STOP -> onStopRecording()
+                        TrailingMode.SEND -> onSend()
                     }
                 },
-            )
-            Spacer(Modifier.width(8.dp))
-            val send = stringResource(R.string.content_description_send)
-            val parts = state.counter?.parts ?: 1
-            val partsSaid = if (parts > 1) pluralStringResource(R.plurals.content_description_parts, parts, parts) else ""
-            val mmsSaid = if (!state.mms) "" else if (state.mmsCount > 1) stringResource(R.string.label_mms_count, state.mmsCount) else stringResource(R.string.label_mms_badge)
-            val preparing = if (adding > 0) stringResource(R.string.label_preparing_attachments) else ""
-            // With the ring, Send's container shrinks inside its 48 dp to make room (owner, 29 Nov 2026); the icon and the touch target keep their size
-            val shrink by animateFloatAsState(if (state.counter != null) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "sendShrink")
-            val inset = with(LocalDensity.current) { (RING_ROOM * shrink).toPx() }
-            val shape = remember(inset) { GenericShape { size, _ -> addOval(Rect(inset, inset, size.width - inset, size.height - inset)) } }
-            // Nothing above the row (SPEC-sim-and-composer §8): the SIM is in the top bar; Send asks for one only when nothing tells (§5)
-            Box {
-                PartRing(state.counter, badge = !state.mms) {
-                    // No SIM to send with: Send off, and why (SPEC §5.18); attachments still being prepared: off until they are
-                    val blocked = if (sim.blocked) stringResource(if (sim.problem == PhoneProblem.SIM_LOCKED) R.string.title_sim_locked else R.string.title_no_sim) else ""
-                    FilledIconButton(
-                        onClick = onSend,
-                        enabled = state.canSend && !sim.blocked && adding == 0,
-                        shape = shape,
-                        modifier = Modifier.size(48.dp).semantics {
-                            contentDescription = send
-                            when {
-                                blocked.isNotEmpty() -> stateDescription = blocked
-                                preparing.isNotEmpty() -> stateDescription = preparing
-                                mmsSaid.isNotEmpty() -> stateDescription = mmsSaid
-                                partsSaid.isNotEmpty() -> stateDescription = partsSaid
-                            }
-                        },
-                    ) {
-                        Icon(painterResource(R.drawable.ic_send), contentDescription = null)
+                // No SIM: the mic is off too, as Send (SPEC §4.2: a note that couldn't go)
+                enabled = when (mode) {
+                    TrailingMode.MIC -> !sim.blocked
+                    TrailingMode.STOP -> true
+                    TrailingMode.SEND -> state.canSend && !sim.blocked && adding == 0
+                },
+                shape = shape,
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = container, contentColor = content),
+                modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = when (mode) {
+                        TrailingMode.MIC -> record
+                        TrailingMode.STOP -> stop
+                        TrailingMode.SEND -> send
                     }
+                    if (mode != TrailingMode.STOP) {
+                        when {
+                            blocked.isNotEmpty() -> stateDescription = blocked
+                            preparing.isNotEmpty() -> stateDescription = preparing
+                            mmsSaid.isNotEmpty() -> stateDescription = mmsSaid
+                            partsSaid.isNotEmpty() -> stateDescription = partsSaid
+                        }
+                    }
+                },
+            ) {
+                // The new icon grows in as the old one shrinks away, both fading
+                AnimatedContent(
+                    mode,
+                    transitionSpec = {
+                        (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.4f)) togetherWith
+                            (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.defaultSpatialSpec(), targetScale = 0.4f))
+                    },
+                    label = "trailingIcon",
+                ) { shown ->
+                    val icon = when (shown) {
+                        TrailingMode.MIC -> R.drawable.ic_mic
+                        TrailingMode.STOP -> R.drawable.ic_stop
+                        TrailingMode.SEND -> R.drawable.ic_send
+                    }
+                    Icon(painterResource(icon), contentDescription = null)
                 }
-                MmsBadge(state, Modifier.align(Alignment.TopEnd))
-                SendWithMenu(expanded = sim.asking, sim = sim, onChoose = onChooseSim, onDismiss = onDismissSimAsk)
             }
         }
+        if (mode == TrailingMode.SEND) MmsBadge(state, Modifier.align(Alignment.TopEnd))
+        SendWithMenu(expanded = sim.asking, sim = sim, onChoose = onChooseSim, onDismiss = onDismissSimAsk)
     }
 }
 
@@ -368,3 +487,5 @@ private val RING_ROOM = 3.dp
 /** How far the ring reaches under Send's container, hiding the seam between them. */
 private val SEAM = 1.dp
 
+/** How long after the trailing button changes its taps are let go. */
+private const val MODE_SETTLE_MS = 450L

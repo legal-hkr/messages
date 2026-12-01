@@ -2,6 +2,7 @@ package sh.hnet.messages.ui.conversation
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import android.telephony.SubscriptionManager
 import android.util.Log
 import androidx.compose.foundation.text.input.TextFieldState
@@ -42,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import sh.hnet.messages.MessagesApplication
+import sh.hnet.messages.MmsSettings
 import sh.hnet.messages.contacts.Person
 import sh.hnet.messages.data.ConversationSim
 import sh.hnet.messages.data.Conversations
@@ -52,6 +54,7 @@ import sh.hnet.messages.mms.MmsSendState
 import sh.hnet.messages.mms.MmsSender
 import sh.hnet.messages.mms.MmsState
 import sh.hnet.messages.mms.OutgoingFiles
+import sh.hnet.messages.mms.VoiceRecorder
 import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Box
 import sh.hnet.messages.model.ConversationItem
@@ -67,6 +70,7 @@ import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.model.SimPick
 import sh.hnet.messages.model.SmsCounting
+import sh.hnet.messages.model.VoiceNotes
 import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.phone.PhoneProblem
 import sh.hnet.messages.phone.PhoneProblems
@@ -607,6 +611,48 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         app.appScope.launch(Dispatchers.IO) { OutgoingFiles.remove(app, attachment) }
     }
 
+    /**
+     * A voice note being recorded (SPEC §4.5): since [startedAt] (`elapsedRealtime`), up to [limitMs] – what one MMS of the carrier's takes in the chosen quality.
+     */
+    data class Recording(val startedAt: Long, val limitMs: Long)
+
+    private val recorder = VoiceRecorder(app)
+
+    private val _recording = MutableStateFlow<Recording?>(null)
+    val recording: StateFlow<Recording?> = _recording
+
+    /** Settings › MMS as last read: the voice notes' quality at the moment a recording starts. */
+    private val mmsSettings = app.preferences.mms.stateIn(viewModelScope, SharingStarted.Eagerly, MmsSettings())
+
+    /** The mic tapped (the microphone allowed): records until [stopRecording], [cancelRecording] or the limit. False when the microphone can't be had. */
+    fun startRecording(): Boolean {
+        if (recorder.recording) return true
+        val now = limits.value
+        val quality = mmsSettings.value.voiceQuality
+        // At the limit the recorder calls back (on the main looper); the stop is posted, not run inside its listener
+        val started = recorder.start(thread.value, quality, now) { viewModelScope.launch(Dispatchers.Main) { stopRecording() } }
+        if (started) _recording.value = Recording(SystemClock.elapsedRealtime(), VoiceNotes.limitMs(now.budget, quality))
+        return started
+    }
+
+    /** Stop (or the limit, or the screen left – SPEC §4.5: the preview kept): the note becomes the message's attachment, shown as the preview; one too short is dropped. */
+    fun stopRecording() {
+        if (!recorder.recording) return
+        val note = recorder.stop(thread.value, limits.value)
+        _recording.value = null
+        if (note != null) {
+            attachments.update { it + note }
+            // The screen left (or about to): the draft has it too
+            if (cleared || !visible.value) saveDraft()
+        }
+    }
+
+    /** Delete while recording: nothing kept. */
+    fun cancelRecording() {
+        recorder.cancel()
+        _recording.value = null
+    }
+
     /** Where each MMS not downloaded yet stands (downloading, waiting for data, failed, expired), by its row: the bubbles' states (SPEC §4.7). */
     val mmsStates: StateFlow<Map<Long, MmsState>> = app.meta.observeMms()
         .map { rows -> rows.mapNotNull { row -> row.key.removePrefix(MmsDownloads.KEY_PREFIX).toLongOrNull()?.let { id -> MmsState.entries.firstOrNull { it.name == row.failure }?.let { id to it } } }.toMap() }
@@ -719,6 +765,8 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
 
     override fun onCleared() {
         cleared = true
+        // Never left recording: the screen's stop came first, this is only in case
+        stopRecording()
         release()
     }
 

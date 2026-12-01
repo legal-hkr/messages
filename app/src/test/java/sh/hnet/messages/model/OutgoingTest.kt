@@ -88,10 +88,18 @@ class OutgoingTest {
     }
 
     @Test
+    fun aVoiceNoteRunsAsLongAsOneMmsHolds() {
+        // Orange's 292 KB: about a minute and a half in AAC, three minutes in AMR-NB
+        assertEquals(93, VoiceNotes.limitMs(orange.budget, VoiceQuality.QUALITY) / 1000)
+        assertEquals(184, VoiceNotes.limitMs(orange.budget, VoiceQuality.COMPATIBLE) / 1000)
+    }
+
+    @Test
     fun draftsKeepTheirAttachments() {
         val attached = listOf(
             OutgoingAttachment("a", AttachmentKind.PHOTO, "image/jpeg", "IMG_1.jpg", 81_000, scaled = true, file = "12/a", width = 640, height = 480),
             OutgoingAttachment("b", AttachmentKind.VIDEO, "video/mp4", "film.mp4", 900_000, tooLarge = true),
+            OutgoingAttachment("c", AttachmentKind.AUDIO, "audio/mp4", "Nagranie.m4a", 40_000, file = "12/c", durationMs = 12_400),
         )
         assertEquals(attached, Json.decodeFromString<List<OutgoingAttachment>>(Json.encodeToString(attached)))
     }

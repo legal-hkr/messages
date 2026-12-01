@@ -198,15 +198,17 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
     val pictures = message.attachments.filter { it.kind == AttachmentKind.PHOTO }
     val videos = message.attachments.filter { it.kind == AttachmentKind.VIDEO }
     val cards = message.attachments.filter { it.kind == AttachmentKind.CONTACT }
-    val files = message.attachments.filter { it.kind == AttachmentKind.FILE || it.kind == AttachmentKind.AUDIO }
+    // Voice notes play in the bubble (SPEC §4.6), sent and received; audio in other formats stays a file
+    val voices = message.attachments.filter { it.kind == AttachmentKind.AUDIO && playableVoice(it) }
+    val files = message.attachments.filter { it.kind == AttachmentKind.FILE || (it.kind == AttachmentKind.AUDIO && it !in voices) }
     val media = pictures.isNotEmpty() || videos.isNotEmpty()
-    val hasWords = message.text.isNotBlank() || message.subject != null || cards.isNotEmpty() || files.isNotEmpty()
+    val hasWords = message.text.isNotBlank() || message.subject != null || cards.isNotEmpty() || files.isNotEmpty() || voices.isNotEmpty()
     val width = maxWidth.coerceAtMost(MMS_CARD_WIDTH)
     Surface(
         shape = shape,
         color = container,
         contentColor = content,
-        modifier = Modifier.widthIn(max = maxWidth).then(if (media || cards.isNotEmpty()) Modifier.width(width) else Modifier).clip(shape).then(clicks),
+        modifier = Modifier.widthIn(max = maxWidth).then(if (media || cards.isNotEmpty() || voices.isNotEmpty()) Modifier.width(width) else Modifier).clip(shape).then(clicks),
     ) {
         Box {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -218,7 +220,8 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
                     VideoTile(video, width, mms, if (atTop) corners.forLast(index == videos.lastIndex) else corners.below(index == videos.lastIndex))
                 }
                 if (hasWords) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = if (cards.isNotEmpty() || files.isNotEmpty()) 12.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = if (cards.isNotEmpty() || files.isNotEmpty() || voices.isNotEmpty()) 12.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        voices.forEach { VoiceNote(it, mms, sent = message.own) }
                         cards.forEach { ContactCard(it, mms) }
                         files.forEach { FileRow(it, mms) }
                         message.subject?.let { Text(it, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import sh.hnet.messages.model.PictureSize
 import sh.hnet.messages.model.RememberedSim
+import sh.hnet.messages.model.VoiceQuality
 
 // A damaged file starts over with the defaults rather than taking the app (and an incoming message's notification) down on every start
 private val Context.settings by preferencesDataStore("settings", corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() })
@@ -43,8 +44,9 @@ data class SendingSettings(val deliveryReports: Boolean = true, val withoutPolis
  * @param autoDownload MMS are downloaded as they come (on); off, each waits for its Download
  * @param inRoaming Also while roaming (off: data abroad can cost more)
  * @param pictureSize How large sent pictures are made (owner, 1 Dec 2026: the best by default)
+ * @param voiceQuality How voice notes are recorded (owner, 1 Dec 2026: better quality by default, or better compatibility)
  */
-data class MmsSettings(val autoDownload: Boolean = true, val inRoaming: Boolean = false, val pictureSize: PictureSize = PictureSize.BEST)
+data class MmsSettings(val autoDownload: Boolean = true, val inRoaming: Boolean = false, val pictureSize: PictureSize = PictureSize.BEST, val voiceQuality: VoiceQuality = VoiceQuality.QUALITY)
 
 /** Choices the user made in the UI that outlive the process (app-private, not backed up by the system). */
 class Preferences(private val context: Context) {
@@ -58,7 +60,12 @@ class Preferences(private val context: Context) {
     }.distinctUntilChanged()
 
     val mms: Flow<MmsSettings> = context.settings.data.catch { emit(emptyPreferences()) }.map {
-        MmsSettings(autoDownload = it[MMS_AUTO] ?: true, inRoaming = it[MMS_ROAMING] ?: false, pictureSize = it[MMS_PICTURE_SIZE]?.let { name -> PictureSize.entries.firstOrNull { size -> size.name == name } } ?: PictureSize.BEST)
+        MmsSettings(
+            autoDownload = it[MMS_AUTO] ?: true,
+            inRoaming = it[MMS_ROAMING] ?: false,
+            pictureSize = it[MMS_PICTURE_SIZE]?.let { name -> PictureSize.entries.firstOrNull { size -> size.name == name } } ?: PictureSize.BEST,
+            voiceQuality = it[MMS_VOICE_QUALITY]?.let { name -> VoiceQuality.entries.firstOrNull { quality -> quality.name == name } } ?: VoiceQuality.QUALITY,
+        )
     }.distinctUntilChanged()
 
     suspend fun setMmsAutoDownload(on: Boolean) = context.settings.edit { it[MMS_AUTO] = on }
@@ -66,6 +73,8 @@ class Preferences(private val context: Context) {
     suspend fun setMmsInRoaming(on: Boolean) = context.settings.edit { it[MMS_ROAMING] = on }
 
     suspend fun setMmsPictureSize(size: PictureSize) = context.settings.edit { it[MMS_PICTURE_SIZE] = size.name }
+
+    suspend fun setMmsVoiceQuality(quality: VoiceQuality) = context.settings.edit { it[MMS_VOICE_QUALITY] = quality.name }
 
     suspend fun setDeliveryReports(on: Boolean) = context.settings.edit { it[DELIVERY_REPORTS] = on }
 
@@ -102,6 +111,7 @@ class Preferences(private val context: Context) {
         val MMS_AUTO = booleanPreferencesKey("mms_auto_download")
         val MMS_ROAMING = booleanPreferencesKey("mms_in_roaming")
         val MMS_PICTURE_SIZE = stringPreferencesKey("mms_picture_size")
+        val MMS_VOICE_QUALITY = stringPreferencesKey("mms_voice_quality")
         val DEFAULT_SIM_ID = intPreferencesKey("default_sim_id")
         val DEFAULT_SIM_SLOT = intPreferencesKey("default_sim_slot")
         val DEFAULT_SIM_NAME = stringPreferencesKey("default_sim_name")

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -253,15 +256,25 @@ private fun FrameStep(@DrawableRes icon: Int, label: String, enabled: Boolean, o
     }
 }
 
-/** The speed chip: "1×", opening the speeds in the family's menu, the current one selected. */
+/**
+ * The speed chip: "1×", opening the speeds in the family's menu, the current one selected.
+ *
+ * @param onColor Its label and outline on a colored container (a sent message's voice note): the container's content color and a quieter role; unspecified, M3's defaults for a surface
+ */
 @Composable
-private fun SpeedChip(speed: Float, onSpeed: (Float) -> Unit) {
+internal fun SpeedChip(speed: Float, onColor: Color = Color.Unspecified, outline: Color = Color.Unspecified, onSpeed: (Float) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     var open by remember { mutableStateOf(false) }
     val text = stringResource(R.string.label_speed, Playback.speedText(speed, locale))
     val described = stringResource(R.string.content_description_speed, Playback.speedText(speed, locale))
     Box {
-        AssistChip(onClick = { open = true }, label = { Text(text) }, modifier = Modifier.semantics { stateDescription = described })
+        AssistChip(
+            onClick = { open = true },
+            label = { Text(text) },
+            colors = if (onColor.isSpecified) AssistChipDefaults.assistChipColors(labelColor = onColor) else AssistChipDefaults.assistChipColors(),
+            border = if (outline.isSpecified) AssistChipDefaults.assistChipBorder(enabled = true, borderColor = outline) else AssistChipDefaults.assistChipBorder(enabled = true),
+            modifier = Modifier.semantics { stateDescription = described },
+        )
         DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
                 Playback.SPEEDS.forEachIndexed { index, value ->

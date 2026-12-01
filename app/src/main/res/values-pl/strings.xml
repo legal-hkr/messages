@@ -225,6 +225,17 @@
     <string name="label_picture_size_compatible">Tryb zgodności (%1$d × %2$d)</string>
     <string name="label_picture_box">%1$d × %2$d</string>
     <string name="msg_picture_size">Zdjęcia w MMS-ach są zmniejszane do wybranego rozmiaru, w najlepszej jakości, na jaką pozwala limit operatora. Tryb zgodności używa rozmiaru operatora (dla starszych telefonów).</string>
+    <string name="label_voice_quality">Jakość nagrań</string>
+    <string name="label_voice_quality_better">Lepsza jakość</string>
+    <string name="label_voice_compatible">Lepsza zgodność</string>
+    <string name="msg_voice_quality">Lepsza jakość: pełny głos, który odtworzy każdy smartfon; jeden MMS mieści około półtorej minuty. Lepsza zgodność: jakość rozmowy telefonicznej, którą odtworzy każdy telefon; około trzech minut.</string>
+    <string name="label_voice_time">%1$s / %2$s</string>
+    <string name="label_recording">Nagrywanie (%1$s)</string>
+    <string name="content_description_record_voice">Nagraj wiadomość głosową</string>
+    <string name="content_description_stop_recording">Zatrzymaj nagrywanie</string>
+    <string name="content_description_delete_voice">Usuń nagranie</string>
+    <string name="msg_microphone_off">Aplikacja nie ma dostępu do mikrofonu.</string>
+    <string name="msg_recording_failed">Nie udało się rozpocząć nagrywania. Mikrofon może być zajęty.</string>
     <string name="content_description_show_hdr">Pokaż w HDR</string>
     <string name="content_description_show_sdr">Pokaż w SDR</string>
     <string name="label_number_with_type">%1$s, %2$s</string>

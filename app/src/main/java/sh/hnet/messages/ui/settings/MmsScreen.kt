@@ -21,14 +21,19 @@ import sh.hnet.messages.R
 import sh.hnet.messages.mms.OutgoingFiles
 import sh.hnet.messages.model.MmsLimits
 import sh.hnet.messages.model.PictureSize
+import sh.hnet.messages.model.VoiceQuality
 import sh.hnet.messages.ui.components.SettingsGroup
 import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsPage
 import sh.hnet.messages.ui.components.SettingsSwitchRow
 import sh.hnet.messages.ui.components.SingleChoiceDialog
 
+/** A voice notes quality as the row and the dialog name it. */
+@Composable
+private fun voiceLabel(quality: VoiceQuality): String = stringResource(if (quality == VoiceQuality.QUALITY) R.string.label_voice_quality_better else R.string.label_voice_compatible)
+
 /**
- * Settings › MMS (SPEC §5.17.2): automatic download (on), and in roaming (off: data abroad can cost more); the size of sent pictures (owner, 1 Dec 2026: the best that fits by default, 1024 × 768, 800 × 600, or the compatibility mode – the carrier's box, its numbers shown from the default SIM's configuration).
+ * Settings › MMS (SPEC §5.17.2): automatic download (on), and in roaming (off: data abroad can cost more); the size of sent pictures (owner, 1 Dec 2026: the best that fits by default, 1024 × 768, 800 × 600, or the compatibility mode – the carrier's box, its numbers shown from the default SIM's configuration), and how voice notes are recorded (owner, 1 Dec 2026: better quality – AAC – by default, or better compatibility – AMR-NB).
  */
 @Composable
 fun MmsScreen(onBack: () -> Unit) {
@@ -37,6 +42,7 @@ fun MmsScreen(onBack: () -> Unit) {
     val settings by app.preferences.mms.collectAsStateWithLifecycle(MmsSettings())
     val scope = rememberCoroutineScope()
     var choosingSize by rememberSaveable { mutableStateOf(false) }
+    var choosingVoice by rememberSaveable { mutableStateOf(false) }
     val limits by produceState(MmsLimits()) { value = withContext(Dispatchers.IO) { OutgoingFiles.limits(app, SubscriptionManager.getDefaultSmsSubscriptionId()) } }
     val sizeLabel: @Composable (PictureSize) -> String = { size ->
         when (size) {
@@ -58,6 +64,9 @@ fun MmsScreen(onBack: () -> Unit) {
             row { shapes ->
                 SettingsNavigationRow(shapes, R.drawable.ic_photo, stringResource(R.string.label_picture_size), sizeLabel(settings.pictureSize)) { choosingSize = true }
             }
+            row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_mic, stringResource(R.string.label_voice_quality), voiceLabel(settings.voiceQuality)) { choosingVoice = true }
+            }
         }
     }
     if (choosingSize) {
@@ -73,6 +82,21 @@ fun MmsScreen(onBack: () -> Unit) {
             },
             onDismiss = { choosingSize = false },
             description = stringResource(R.string.msg_picture_size),
+        )
+    }
+    if (choosingVoice) {
+        SingleChoiceDialog(
+            title = AnnotatedString(stringResource(R.string.label_voice_quality)),
+            options = VoiceQuality.entries,
+            initial = settings.voiceQuality,
+            label = { voiceLabel(it) },
+            confirmLabel = stringResource(R.string.button_set),
+            onConfirm = { quality ->
+                choosingVoice = false
+                scope.launch { app.preferences.setMmsVoiceQuality(quality) }
+            },
+            onDismiss = { choosingVoice = false },
+            description = stringResource(R.string.msg_voice_quality),
         )
     }
 }

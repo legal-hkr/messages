@@ -2,6 +2,8 @@
 
 package sh.hnet.messages.ui.conversation
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import android.text.format.Formatter
@@ -41,13 +43,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +73,8 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +87,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
@@ -97,6 +106,7 @@ import sh.hnet.messages.model.MmsPacking
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.Transport
+import sh.hnet.messages.phone.Access
 import sh.hnet.messages.phone.Region
 import sh.hnet.messages.ui.components.ConfirmDestructiveDialog
 import sh.hnet.messages.ui.components.ConversationAvatar
@@ -130,6 +140,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val sendStates by model.mmsSendStates.collectAsStateWithLifecycle()
     val attached by model.attachments.collectAsStateWithLifecycle()
     val adding by model.adding.collectAsStateWithLifecycle()
+    val recording by model.recording.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
     val locale = LocalConfiguration.current.locales[0]
@@ -160,6 +171,43 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     /** Retry by hand: an SMS or an MMS, each by its own sender. */
     val retry: (Message) -> Unit = { message -> if (message.transport == Transport.MMS) model.retryMms(message.id) else model.retry(message.id) }
 
+    // Voice notes (SPEC §4.5, §4.6): one player for the screen's notes, paused when the screen goes; the microphone allowed by the SMS role (LOGIKA D4) – taken away in the system's settings, asked for again, and refused said with a way to the app's settings
+    val voicePlayer = remember { VoicePlayer(context) }
+    DisposableEffect(voicePlayer) { onDispose { voicePlayer.release() } }
+    val microphoneOff = stringResource(R.string.msg_microphone_off)
+    val recordingFailed = stringResource(R.string.msg_recording_failed)
+    val settingsLabel = stringResource(R.string.title_settings)
+    val keyboard = LocalSoftwareKeyboardController.current
+    val startRecording = {
+        keyboard?.hide()
+        voicePlayer.pause()
+        if (!model.startRecording()) scope.launch { snackbars.showSnackbar(recordingFailed, duration = SnackbarDuration.Short) }
+    }
+    val askMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            startRecording()
+        } else {
+            scope.launch {
+                if (snackbars.showSnackbar(microphoneOff, actionLabel = settingsLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) Access.openAppPage(context)
+            }
+        }
+    }
+    // Leaving the app stops a recording and keeps its preview (SPEC §4.5); a note playing pauses
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        model.stopRecording()
+        voicePlayer.pause()
+    }
+    // Leaving the screen inside the app (Details, a number, the top bar) stops a recording too, and keeps it (review: the microphone went on unseen)
+    DisposableEffect(model) { onDispose { model.stopRecording() } }
+    // Nothing plays while recording
+    SideEffect { voicePlayer.locked = recording != null }
+    // The screen stays on while recording
+    val view = LocalView.current
+    DisposableEffect(recording != null) {
+        val on = recording != null
+        if (on) view.keepScreenOn = true
+        onDispose { if (on) view.keepScreenOn = false }
+    }
     // The attachment menu (owner, 1 Dec 2026: a FAB menu from Attach over the conversation, over SPEC §4.4's tray); Back or a touch beside it closes it
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     // Selecting takes the composer's place: the menu goes with it
@@ -277,7 +325,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             runCatching { pickFile.launch(arrayOf("*/*")) }
         },
     )
-    CompositionLocalProvider(LocalMediaOrigins provides origins) {
+    CompositionLocalProvider(LocalMediaOrigins provides origins, LocalVoicePlayer provides voicePlayer) {
     Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
@@ -416,7 +464,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                             else -> true
                         }
                     },
-                    onLongPress = { message -> if (!allSelected && message.key !in selectedKeys) selectedKeys = selectedKeys + message.key },
+                    // Not while recording: the selection would take the recorder's place, its Stop and Delete with it (review)
+                    onLongPress = { message -> if (recording == null && !allSelected && message.key !in selectedKeys) selectedKeys = selectedKeys + message.key },
                 )
                 }
             }
@@ -461,6 +510,15 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     onFieldFocused = { menuOpen = false },
                     onRemoveAttachment = model::removeAttachment,
                     onKeyboardImages = { uris -> model.attach(uris) },
+                    recording = recording,
+                    onMic = {
+                        menuOpen = false
+                        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording() else askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    onStopRecording = model::stopRecording,
+                    onDeleteVoice = {
+                        if (recording != null) model.cancelRecording() else voicePreview(attached, model.field, model.subject)?.let(model::removeAttachment)
+                    },
                     onSend = {
                         menuOpen = false
                         model.send()
@@ -472,7 +530,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
         }
     }
     // The attachment menu over the conversation, its button on Attach's place in the composer's row: the menu's own 16 dp at the start and under its button taken off the composer's 12 dp, above the keyboard or the navigation bar as the composer
-    if (state.canWrite && !selecting) {
+    // Not while a voice note is recorded or waits: Delete has Attach's place then
+    val voiceMode = recording != null || voicePreview(attached, model.field, model.subject) != null
+    LaunchedEffect(voiceMode) { if (voiceMode) menuOpen = false }
+    if (state.canWrite && !selecting && !voiceMode) {
         if (menuOpen) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menuOpen = false } })
         AttachMenu(
             open = menuOpen,

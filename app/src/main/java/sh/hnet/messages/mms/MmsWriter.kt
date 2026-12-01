@@ -277,7 +277,9 @@ class MmsWriter(private val context: Context) {
                 else -> "<ref src=\"$location\"/>"
             }
             val words = if (index == 0 && text.isNotEmpty()) "<text src=\"$TEXT_LOCATION\" region=\"Text\"/>" else ""
-            slides.append("<par dur=\"5000ms\">").append(element).append(words).append("</par>")
+            // A voice note's slide lasts as long as the note: 5 s would cut it short in a player that follows the layout
+            val duration = if (attachment.kind == AttachmentKind.AUDIO && attachment.durationMs > 0) attachment.durationMs else 5000
+            slides.append("<par dur=\"${duration}ms\">").append(element).append(words).append("</par>")
         }
         if (attachments.isEmpty() && text.isNotEmpty()) slides.append("<par dur=\"5000ms\"><text src=\"$TEXT_LOCATION\" region=\"Text\"/></par>")
         if (text.isNotEmpty()) {

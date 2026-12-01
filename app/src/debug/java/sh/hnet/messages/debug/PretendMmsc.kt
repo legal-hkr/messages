@@ -94,15 +94,17 @@ object PretendMmsc {
         val location = "http://pretend.mmsc/$transaction"
         // A video only when asked: read from the debug build's assets (12 s, "WIDEO" and the seconds counting)
         val video = if ("video" in extras) context.assets.open("test-video.mp4").use { it.readBytes() } else null
-        val conf = retrieveConf(transaction, from, to, text, code, extras, video)
+        // A voice note likewise (12 s, a beep each second, a semitone higher each time)
+        val voice = if ("voice" in extras) context.assets.open("test-voice.wav").use { it.readBytes() } else null
+        val conf = retrieveConf(transaction, from, to, text, code, extras, video, voice)
         File(dir(context), "$transaction.pdu").writeBytes(conf)
         return notificationInd(transaction, location, from, conf.size.toLong(), "Test MMS $code")
     }
 
     /**
-     * An m-retrieve-conf, made as a Send.req by the app's own composer with its type turned to 0x84 (the two share their layout here). [extras]: "card" adds a contact card (vCard 2.1 as Android exports it, a Polish name in quoted-printable), "file" a small PDF, "pics=N" makes it N pictures (codes "<code>-1" …) for the grid, "video" adds [video] (H.264 and AAC in MP4).
+     * An m-retrieve-conf, made as a Send.req by the app's own composer with its type turned to 0x84 (the two share their layout here). [extras]: "card" adds a contact card (vCard 2.1 as Android exports it, a Polish name in quoted-printable), "file" a small PDF, "pics=N" makes it N pictures (codes "<code>-1" …) for the grid, "video" adds [video] (H.264 and AAC in MP4), "voice" adds [voice] (a WAV).
      */
-    private fun retrieveConf(transaction: String, from: String, to: List<String>, text: String, code: String, extras: Set<String>, video: ByteArray?): ByteArray {
+    private fun retrieveConf(transaction: String, from: String, to: List<String>, text: String, code: String, extras: Set<String>, video: ByteArray?, voice: ByteArray?): ByteArray {
         val req = SendReq()
         req.transactionId = transaction.toByteArray()
         // Plain numbers: the composer adds "/TYPE=PLMN" itself
@@ -123,6 +125,7 @@ object PretendMmsc {
             for (n in 1..pictures) body.addPart(part("image/jpeg", "image$n", "image$n.jpg", picture("$code-$n")))
         }
         if (video != null) body.addPart(part("video/mp4", "video", "video.mp4", video))
+        if (voice != null) body.addPart(part("audio/wav", "voice", "nagranie.wav", voice))
         if ("card" in extras) {
             val vcard = "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Wi=C5=9Bniewski;=C5=81ukasz;;;\r\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=C5=81ukasz Wi=C5=9Bniewski\r\nTEL;CELL:+48602114870\r\nEND:VCARD\r\n"
             body.addPart(part("text/x-vCard", "card", "lukasz.vcf", vcard.toByteArray()))
