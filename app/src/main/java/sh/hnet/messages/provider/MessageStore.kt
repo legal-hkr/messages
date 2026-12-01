@@ -154,6 +154,31 @@ class MessageStore(private val context: Context) {
     }
 
     /**
+     * [threadId]'s files (SPEC §5.6 Media and files): its MMS parts that aren't a picture, a video or the text – files, voice notes, contact cards –, newest first, a message's in their order. From the MMS and part tables alone (review: reading every message for them was slow in a long conversation).
+     */
+    fun files(threadId: Long): List<FilePart> {
+        val dates = HashMap<Long, Long>()
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id", "date"), "thread_id = ? AND m_type != $M_NOTIFICATION_IND AND msg_box != ${Telephony.Mms.MESSAGE_BOX_DRAFTS}", arrayOf(threadId.toString()), null)?.use { c ->
+            while (c.moveToNext()) dates[c.getLong(0)] = c.getLong(1) * 1000
+        }
+        if (dates.isEmpty()) return emptyList()
+        val files = ArrayList<Pair<FilePart, Int>>()
+        dates.keys.chunked(MAX_IN).forEach { ids ->
+            resolver.query(MMS_PARTS, arrayOf("_id", "mid", "ct", "seq", "name", "fn", "cl"), "mid IN (${ids.joinToString(",")})", null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val type = c.getString(2).orEmpty()
+                    val kind = AttachmentKind.of(type) ?: continue
+                    if (kind == AttachmentKind.PHOTO || kind == AttachmentKind.VIDEO || type.equals("text/plain", ignoreCase = true)) continue
+                    val mid = c.getLong(1)
+                    val date = dates[mid] ?: continue
+                    files += FilePart(Attachment(c.getLong(0), type, kind, c.getString(4) ?: c.getString(5) ?: c.getString(6)), "mms:$mid", date) to c.getInt(3)
+                }
+            }
+        }
+        return files.sortedWith(compareByDescending<Pair<FilePart, Int>> { it.first.date }.thenBy { it.first.messageKey }.thenBy { it.second }).map { it.first }
+    }
+
+    /**
      * [messages] with their MMS's text, attachments and (in groups) senders filled in: parts in one
      * query for all of them, the sender from each received MMS's addresses.
      */
@@ -532,3 +557,6 @@ class MessageStore(private val context: Context) {
         }
     }
 }
+
+/** A file of a conversation (SPEC §5.6): an MMS part that isn't a picture, a video or the text, and its message. */
+data class FilePart(val attachment: Attachment, val messageKey: String, val date: Long)

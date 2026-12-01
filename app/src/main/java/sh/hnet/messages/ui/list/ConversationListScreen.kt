@@ -119,6 +119,9 @@ import sh.hnet.messages.ui.components.conversationTitle
 import sh.hnet.messages.ui.components.formatCount
 import sh.hnet.messages.ui.components.listTime
 import sh.hnet.messages.ui.conversation.SelectionBar
+import sh.hnet.messages.ui.search.SearchField
+import sh.hnet.messages.ui.search.SearchResults
+import sh.hnet.messages.ui.search.SearchViewModel
 import sh.hnet.messages.ui.welcome.AccessCards
 import sh.hnet.messages.ui.welcome.rememberAccess
 
@@ -126,11 +129,11 @@ import sh.hnet.messages.ui.welcome.rememberAccess
  * The conversation list, the app's home (SPEC §5.2, boards 01–02): the access cards, then the pinned conversations as a group at the top, then every other one newest first – archived ones aside, on the Archive page. A long press selects (SPEC §5.2.4, as Contacts' list): the selection's bar and floating toolbar – Pin, Archive, Mark read or unread, Mute, Delete. Until search (3a-3) the top bar is the app's name with the app menu.
  */
 @Composable
-fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
+fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit, onOpenAt: (Long, String) -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
     // Made by hand: the default factory finds no one-argument constructor (review: the list crashed on start)
     val model: ConversationListViewModel = viewModel { ConversationListViewModel(app) }
-    ListPage(model, archive = false, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onDelete = onDelete, onUndoable = onUndoable)
+    ListPage(model, archive = false, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = onOpenAt)
 }
 
 /** The Archive page (SPEC §5.10): the archived conversations, with the same rows, selection (Unarchive in Archive's place) and deletes. */
@@ -138,7 +141,7 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation
 fun ArchiveScreen(onBack: () -> Unit, onOpenConversation: (Long) -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
     val model: ConversationListViewModel = viewModel(key = "archive") { ConversationListViewModel(app, archive = true) }
-    ListPage(model, archive = true, onBack = onBack, onOpenConversation = onOpenConversation, onNewConversation = {}, onOpenSettings = {}, onOpenArchive = {}, onDelete = onDelete, onUndoable = onUndoable)
+    ListPage(model, archive = true, onBack = onBack, onOpenConversation = onOpenConversation, onNewConversation = {}, onOpenSettings = {}, onOpenArchive = {}, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = { _, _ -> })
 }
 
 @Composable
@@ -152,8 +155,18 @@ private fun ListPage(
     onOpenArchive: () -> Unit,
     onDelete: (Set<String>, String) -> Unit,
     onUndoable: (String, () -> Unit) -> Unit,
+    onOpenAt: (Long, String) -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    // Search (SPEC §5.9, the family's: the magnifier in the top bar turns it into the field, the results in the list's place)
+    val app = LocalContext.current.applicationContext as MessagesApplication
+    val search: SearchViewModel = viewModel(key = "search") { SearchViewModel(app, null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val closeSearch = {
+        searching = false
+        search.clear()
+    }
+    BackHandler(enabled = searching) { closeSearch() }
     val access = rememberAccess()
     LifecycleResumeEffect(Unit) {
         model.refreshAccess()
@@ -201,6 +214,7 @@ private fun ListPage(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
         when {
+            searching -> SearchField(search.field, onClose = closeSearch, onClear = search::clear)
             selecting -> SelectionBar(selected.size, selected.size == rows.size, onClose = { selectedIds = emptyList() }, onSelectAll = {
                 selectedIds = if (selected.size == rows.size) emptyList() else rows.map { it.conversation.threadId }
             })
@@ -211,11 +225,30 @@ private fun ListPage(
             )
             else -> TopAppBar(
                 title = { Text(stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
-                actions = { AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenSettings = onOpenSettings, onUndoable = onUndoable) },
+                actions = {
+                    // Only with the messages to search (review: without the role it said "No results")
+                    if (state is ListState.Ready) {
+                        TooltipIconButton(R.drawable.ic_search, stringResource(R.string.content_description_search), {
+                            selectedIds = emptyList()
+                            searching = true
+                        })
+                    }
+                    AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenSettings = onOpenSettings, onUndoable = onUndoable)
+                },
                 scrollBehavior = scroll,
             )
         }
-        when (val current = state) {
+        if (searching) {
+            // Watched only while searching (review: the search read every conversation behind the list)
+            val searchState by search.state.collectAsStateWithLifecycle()
+            SearchResults(
+                searchState,
+                onSearchAll = search::searchAll,
+                onOpenConversation = onOpenConversation,
+                onOpenMessage = { found -> onOpenAt(found.threadId, found.key) },
+                onMore = search::more,
+            )
+        } else when (val current = state) {
             ListState.Loading -> Loading()
             ListState.NoRole -> Column(Modifier.fillMaxSize()) {
                 AccessCards(access, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -306,7 +339,7 @@ private fun ListPage(
                 },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 40.dp + lift.coerceAtLeast(0.dp)),
             )
-        } else if (!archive) {
+        } else if (!archive && !searching) {
             // New conversation (SPEC §5.2; the family's decision 9): a pill centred at the bottom with its words; none without the role (nothing could be sent)
             AnimatedVisibility(
                 visible = state is ListState.Ready,

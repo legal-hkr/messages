@@ -66,7 +66,9 @@ import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.conversation.ConversationScreen
 import sh.hnet.messages.ui.conversation.ConversationViewModel
 import sh.hnet.messages.ui.conversation.DetailsScreen
+import sh.hnet.messages.ui.conversation.MediaScreen
 import sh.hnet.messages.ui.list.ArchiveScreen
+import sh.hnet.messages.ui.search.SearchScreen
 import sh.hnet.messages.ui.list.ConversationListScreen
 import sh.hnet.messages.ui.newconversation.NewConversationScreen
 import sh.hnet.messages.ui.newconversation.NewConversationViewModel
@@ -195,6 +197,17 @@ fun MessagesApp(request: OpenRequest?) {
             }
         }
     }
+    // A search result (SPEC §5.9): its conversation at that message, in place of the search and the conversation it was opened from; Archive stays under it
+    val openAtWith: (Long, String, Boolean) -> Unit = { threadId, key, details ->
+        while (stack.size > 1 && (stack.last() is Screen.Search || stack.last() is Screen.Media || stack.last() is Screen.Conversation || stack.last() is Screen.Details)) stack.removeAt(stack.lastIndex)
+        stack.add(Screen.Conversation(threadId, key, session = System.nanoTime(), details = details))
+    }
+    val openAt: (Long, String) -> Unit = { threadId, key -> openAtWith(threadId, key, false) }
+    // A conversation found by name in one conversation's search: in its place, Archive kept under it
+    val openFromSearch: (Long) -> Unit = { threadId ->
+        while (stack.size > 1 && (stack.last() is Screen.Search || stack.last() is Screen.Media || stack.last() is Screen.Conversation || stack.last() is Screen.Details)) stack.removeAt(stack.lastIndex)
+        stack.add(Screen.Conversation(threadId))
+    }
     // Several recipients (SPEC §5.5 Next): their conversation, the existing one if there is one
     val messageGroup: (List<String>) -> Unit = { numbers ->
         if (opening?.isActive != true) opening = scope.launch {
@@ -240,7 +253,14 @@ fun MessagesApp(request: OpenRequest?) {
                             onOpenArchive = { stack.add(Screen.Archive) },
                             onDelete = deleteWithUndo,
                             onUndoable = showUndoable,
+                            onOpenAt = openAt,
                         )
+                    }
+                    entry<Screen.Media> { key ->
+                        MediaScreen(key.threadId, onBack = back, onOpenAt = openAtWith, onDelete = deleteWithUndo)
+                    }
+                    entry<Screen.Search> { key ->
+                        SearchScreen(key.threadId, onBack = back, onOpenConversation = openFromSearch, onOpenAt = openAt)
                     }
                     entry<Screen.Archive> {
                         // A conversation opened from Archive comes back to it
@@ -261,6 +281,10 @@ fun MessagesApp(request: OpenRequest?) {
                             onDelete = deleteWithUndo,
                             onOpenSendingSettings = { stack.add(Screen.SettingsSending) },
                             onLeave = leaveConversation,
+                            onSearch = { stack.add(Screen.Search(key.threadId)) },
+                            onMedia = { stack.add(Screen.Media(key.threadId)) },
+                            at = key.at,
+                            atDetails = key.details,
                             onSentSeparately = { result ->
                                 // Only this conversation leaves: a page opened over it meanwhile stays (review)
                                 if (stack.lastOrNull() == key) back()
@@ -271,7 +295,7 @@ fun MessagesApp(request: OpenRequest?) {
                     }
                     entry<Screen.Details> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
-                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber, onOpenSendingSettings = { stack.add(Screen.SettingsSending) }, onLeave = leaveConversation, onDelete = deleteWithUndo)
+                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber, onOpenSendingSettings = { stack.add(Screen.SettingsSending) }, onLeave = leaveConversation, onDelete = deleteWithUndo, onMedia = { stack.add(Screen.Media(key.threadId)) })
                     }
                     entry<Screen.Settings> {
                         SettingsRootScreen(

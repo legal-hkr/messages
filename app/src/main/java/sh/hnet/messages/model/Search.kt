@@ -36,10 +36,18 @@ object Search {
 
     /** A character without its marks, lower case: "Ł" is "l", "ś" is "s". One character in, one out, so places stay. */
     fun fold(c: Char): Char {
+        // ASCII as it is, lower case; anything else worked out once and kept (review: a message search folds every character of every body)
+        if (c < '\u0080') return c.lowercaseChar()
+        val known = folded[c.code]
+        if (known != '\u0000') return known
         val lower = c.lowercaseChar()
-        if (lower == 'ł') return 'l'
-        return Normalizer.normalize(lower.toString(), Normalizer.Form.NFD).firstOrNull() ?: lower
+        val result = if (lower == 'ł') 'l' else Normalizer.normalize(lower.toString(), Normalizer.Form.NFD).firstOrNull() ?: lower
+        folded[c.code] = result
+        return result
     }
+
+    /** Every character folded so far, by its code (0: not yet). */
+    private val folded = CharArray(65_536)
 
     private fun fold(text: String): String = buildString(text.length) { text.forEach { append(fold(it)) } }
 

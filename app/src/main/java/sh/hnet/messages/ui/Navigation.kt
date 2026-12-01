@@ -11,7 +11,14 @@ sealed interface Screen : NavKey {
 
     /** The archived conversations (SPEC §5.10). */
     @Serializable data object Archive : Screen
-    @Serializable data class Conversation(val threadId: Long) : Screen
+    /** A conversation; [at]: the message to open it at (a search result), which pulses once; [session] tells a second opening at the same message from the first (review: the same key kept its old state and didn't jump). */
+    @Serializable data class Conversation(val threadId: Long, val at: String? = null, val session: Long = 0, val details: Boolean = false) : Screen
+
+    /** A conversation's Media and files (SPEC §5.6). */
+    @Serializable data class Media(val threadId: Long) : Screen
+
+    /** Search in one conversation (SPEC §5.9: from its menu). */
+    @Serializable data class Search(val threadId: Long) : Screen
     @Serializable data class Details(val threadId: Long) : Screen
     @Serializable data object Settings : Screen
     @Serializable data object SettingsSending : Screen

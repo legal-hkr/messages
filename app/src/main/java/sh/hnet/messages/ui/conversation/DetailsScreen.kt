@@ -72,7 +72,7 @@ import sh.hnet.messages.ui.list.MuteMenu
  * A conversation's details (SPEC §5.3.7a, §5.6, boards 04 and 09), as stage 1a shows them: the avatar, the name and the number with its type, Call and Contact as icon-only pills (Dialer's and Contacts' quick actions), the notification settings; a group's members. Mute, the SIM, Media and files, Archive, Block and Delete join with their stages. Shares the conversation's state (its participants and their contacts).
  */
 @Composable
-fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit, onOpenSendingSettings: () -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onDelete: (Set<String>, String) -> Unit) {
+fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit, onOpenSendingSettings: () -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onDelete: (Set<String>, String) -> Unit, onMedia: () -> Unit = {}) {
     val sim by model.sim.collectAsStateWithLifecycle()
     val flags by model.flags.collectAsStateWithLifecycle()
     val archivedNow by model.archived.collectAsStateWithLifecycle()
@@ -120,6 +120,8 @@ fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNum
                     tell(runCatching { context.startActivity(conversationNotificationSettings(context, model.threadNow())) }.isSuccess)
                 }
             }
+            // Media and files (SPEC §5.3.7a, §5.6)
+            row { shapes -> SettingsNavigationRow(shapes, R.drawable.ic_photo_library, stringResource(R.string.menu_media), onClick = onMedia) }
             // Mute (SPEC §5.3.7a, §5.10): its state, and the times in the family's menu under the row
             row { shapes ->
                 val muted = flags?.muted() == true

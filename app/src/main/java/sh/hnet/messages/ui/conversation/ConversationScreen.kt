@@ -146,7 +146,7 @@ import sh.hnet.messages.ui.viewer.ViewerHost
  * @param onDelete Deletes messages (keys) with Undo; the shell's snackbar says [String]
  */
 @Composable
-fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit) {
+fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onSearch: () -> Unit = {}, onMedia: () -> Unit = {}, at: String? = null, atDetails: Boolean = false) {
     val state by model.state.collectAsStateWithLifecycle()
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
@@ -280,6 +280,23 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     // The viewer's Details and Show in conversation: their message, read in full when it is older than the pages shown
     var detailsKey by remember { mutableStateOf<String?>(null) }
     var jump by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    // Opened at a search result (SPEC §5.9): the list goes to that message once read, and it pulses once (its bubble in the selected color for a moment)
+    var pulse by remember { mutableStateOf<String?>(null) }
+    var openedAt by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(at, state.loaded) {
+        if (at == null || !state.loaded || openedAt) return@LaunchedEffect
+        openedAt = true
+        // The pulse once the list is there (review: an older message's whole read used it up)
+        // Opened for the message's details (the viewer's Details on Media and files): its sheet once it is read
+        if (atDetails) detailsKey = at
+        jump = at to {
+            pulse = at
+            scope.launch {
+                delay(PULSE_MS)
+                pulse = null
+            }
+        }
+    }
     LaunchedEffect(detailsKey, messages) {
         val key = detailsKey ?: return@LaunchedEffect
         val message = messages[key]
@@ -410,6 +427,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                             flags = flags,
                             archived = archived,
                             onDetails = onOpenDetails,
+                            onSearch = onSearch,
+                            onMedia = onMedia,
                             onArchive = { on ->
                                 val undoArchive = model.archive(on)
                                 // Archived, it leaves the list: back there, with Undo (SPEC §5.10)
@@ -475,7 +494,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     list,
                     state,
                     bubbleWidth,
-                    selected.mapTo(HashSet()) { it.key },
+                    selected.mapTo(HashSet()) { it.key } + listOfNotNull(pulse),
                     stillNoService,
                     stillMmsWaiting,
                     onMoreNeeded = model::loadMore,
@@ -870,13 +889,13 @@ private val FAB_MENU_INSET = 16.dp
  * The conversation's menu (SPEC §5.3.1, board 03), in the family's groups: Details; Archive or Unarchive, Mute (its times) or Unmute, Notification settings (the system's page for this conversation); Delete conversation in the error color. Search in this conversation and Media and files join with their parts, Block with blocking.
  */
 @Composable
-private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, onDelete: () -> Unit) {
+private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onSearch: () -> Unit, onMedia: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, onDelete: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var muting by remember { mutableStateOf(false) }
     val muted = flags?.muted() == true
     class Item(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val error: Boolean = false, val action: () -> Unit)
     val groups = listOf(
-        listOf(Item(R.drawable.ic_info, R.string.title_details, action = onDetails)),
+        listOf(Item(R.drawable.ic_info, R.string.title_details, action = onDetails), Item(R.drawable.ic_search, R.string.menu_search_conversation, action = onSearch), Item(R.drawable.ic_photo_library, R.string.menu_media, action = onMedia)),
         listOf(
             Item(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive, if (archived) R.string.tooltip_unarchive else R.string.tooltip_archive) { onArchive(!archived) },
             Item(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, if (muted) R.string.tooltip_unmute else R.string.tooltip_mute) { if (muted) onMute(null) else muting = true },
@@ -918,3 +937,6 @@ fun conversationNotificationSettings(context: android.content.Context, threadId:
         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         .putExtra(Settings.EXTRA_CHANNEL_ID, MessageNotifications.CHANNEL_MESSAGES)
         .putExtra(Settings.EXTRA_CONVERSATION_ID, ConversationShortcuts.id(threadId))
+
+/** How long a message opened from a search shows in the selected color. */
+private const val PULSE_MS = 600L
