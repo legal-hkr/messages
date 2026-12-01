@@ -8,6 +8,9 @@ import kotlinx.serialization.Serializable
 sealed interface Screen : NavKey {
     @Serializable data object Home : Screen
     @Serializable data object NewConversation : Screen
+
+    /** The archived conversations (SPEC §5.10). */
+    @Serializable data object Archive : Screen
     @Serializable data class Conversation(val threadId: Long) : Screen
     @Serializable data class Details(val threadId: Long) : Screen
     @Serializable data object Settings : Screen

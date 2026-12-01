@@ -10,6 +10,7 @@ import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
+import androidx.room3.Transaction
 import androidx.room3.Upsert
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import kotlinx.coroutines.flow.Flow
@@ -147,8 +148,54 @@ interface ConversationSimDao {
     suspend fun deleteAll()
 }
 
-/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments. */
-@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class], version = 3, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
+/**
+ * How a conversation is kept (SPEC §5.10): pinned, archived, muted – by its address set ([Conversations.key]), as its SIM, so it outlives its thread. [archivedAt]: archived as of then, so a message after it brings the conversation back to the list (SPEC §5.10) without anyone watching for it; [mutedUntil]: no notifications until then ([ConversationFlags.FOREVER]: until turned off). A row with nothing set is removed.
+ */
+@Entity(tableName = "conversation_flags")
+data class ConversationFlags(@PrimaryKey val addresses: String, val pinned: Boolean = false, val archivedAt: Long? = null, val mutedUntil: Long? = null) {
+    /** Archived, for a conversation whose newest message is from [latest]. */
+    fun archived(latest: Long): Boolean = archivedAt != null && latest <= archivedAt
+
+    fun muted(now: Long = System.currentTimeMillis()): Boolean = mutedUntil != null && now < mutedUntil
+
+    val empty: Boolean get() = !pinned && archivedAt == null && mutedUntil == null
+
+    companion object {
+        /** Muted until turned off. */
+        const val FOREVER = Long.MAX_VALUE
+    }
+}
+
+@Dao
+interface ConversationFlagsDao {
+    @Query("SELECT * FROM conversation_flags WHERE addresses = :addresses")
+    suspend fun get(addresses: String): ConversationFlags?
+
+    @Query("SELECT * FROM conversation_flags WHERE addresses = :addresses")
+    fun observe(addresses: String): Flow<ConversationFlags?>
+
+    @Query("SELECT * FROM conversation_flags")
+    fun observeAll(): Flow<List<ConversationFlags>>
+
+    @Query("SELECT * FROM conversation_flags")
+    suspend fun all(): List<ConversationFlags>
+
+    @Upsert
+    suspend fun put(flags: ConversationFlags)
+
+    @Query("DELETE FROM conversation_flags WHERE addresses IN (:addresses)")
+    suspend fun delete(addresses: List<String>)
+
+    /** Changes [addresses]' flags with [change], from what is kept (or nothing); a row left with nothing set goes. */
+    @Transaction
+    suspend fun update(addresses: String, change: (ConversationFlags) -> ConversationFlags) {
+        val now = change(get(addresses) ?: ConversationFlags(addresses))
+        if (now.empty) delete(listOf(addresses)) else put(now)
+    }
+}
+
+/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments, 4 the conversations' pins, archive and mute. */
+@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class, ConversationFlags::class], version = 4, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)])
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun drafts(): DraftDao
 
@@ -157,6 +204,8 @@ abstract class MessagesDatabase : RoomDatabase() {
     abstract fun sending(): SendingDao
 
     abstract fun sims(): ConversationSimDao
+
+    abstract fun flags(): ConversationFlagsDao
 
     companion object {
         @Volatile private var instance: MessagesDatabase? = null

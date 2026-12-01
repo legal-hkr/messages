@@ -1,5 +1,6 @@
 package sh.hnet.messages.provider
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.database.ContentObserver
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
+import android.util.Log
 import androidx.core.net.toUri
 import java.nio.charset.Charset
 import kotlinx.coroutines.channels.awaitClose
@@ -347,6 +349,72 @@ class MessageStore(private val context: Context) {
         val mms = keys.filter { it.startsWith("mms:") }.mapNotNull { it.removePrefix("mms:").toLongOrNull() }
         sms.chunked(MAX_IN).forEach { ids -> resolver.delete(Telephony.Sms.CONTENT_URI, "_id IN (${ids.joinToString(",")})", null) }
         mms.chunked(MAX_IN).forEach { ids -> resolver.delete(Telephony.Mms.CONTENT_URI, "_id IN (${ids.joinToString(",")})", null) }
+    }
+
+    /** Deletes whole conversations (SPEC §5.10): each thread's messages up to [upTo] (one that came later stays, and keeps its conversation); the provider drops a thread with its last message. */
+    fun deleteThreads(threadIds: Collection<Long>, upTo: Long) {
+        threadIds.forEach { id ->
+            resolver.delete(Telephony.Sms.CONTENT_URI, "thread_id = ? AND date <= ?", arrayOf(id.toString(), upTo.toString()))
+            // The MMS table keeps seconds
+            resolver.delete(Telephony.Mms.CONTENT_URI, "thread_id = ? AND date <= ?", arrayOf(id.toString(), (upTo / 1000).toString()))
+        }
+    }
+
+    /** The keys ("sms:12", "mms:7") of [threadId]'s messages up to [upTo]. */
+    fun messageKeys(threadId: Long, upTo: Long): List<String> {
+        val keys = ArrayList<String>()
+        resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND date <= ?", arrayOf(threadId.toString(), upTo.toString()), null)?.use { c -> while (c.moveToNext()) keys += "sms:${c.getLong(0)}" }
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND date <= ?", arrayOf(threadId.toString(), (upTo / 1000).toString()), null)?.use { c -> while (c.moveToNext()) keys += "mms:${c.getLong(0)}" }
+        return keys
+    }
+
+    /**
+     * Mark as unread (SPEC §5.10): the newest received message of [threadId] becomes unread again – the list shows the conversation unread, with a count of one – and nothing else changes.
+     */
+    fun markUnread(threadId: Long): Boolean {
+        fun newest(uri: Uri, selection: String): Pair<Long, Long>? = resolver.query(uri, arrayOf("_id", "date"), selection, arrayOf(threadId.toString()), "date DESC")?.use { c ->
+            if (c.moveToFirst()) c.getLong(0) to c.getLong(1) else null
+        }
+        val sms = newest(Telephony.Sms.CONTENT_URI, "thread_id = ? AND type = ${Telephony.Sms.MESSAGE_TYPE_INBOX}")
+        // The MMS table keeps seconds
+        // As the unread counts take them: notifications and retrieved messages
+        val mms = newest(Telephony.Mms.CONTENT_URI, "thread_id = ? AND msg_box = ${Telephony.Mms.MESSAGE_BOX_INBOX} AND m_type IN (130, 132)")?.let { (id, date) -> id to date * 1000 }
+        val unread = ContentValues().apply { put("read", 0) }
+        val changed = when {
+            sms != null && (mms == null || sms.second >= mms.second) -> resolver.update(smsUri(sms.first), unread, null, null)
+            mms != null -> resolver.update(ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mms.first), unread, null, null)
+            else -> 0
+        }
+        // Said in the log (no content): a conversation with nothing received has nothing to mark, a refusal changes no row
+        Log.i("MessageStore", "Mark as unread: received SMS ${sms != null}, MMS ${mms != null}, rows changed $changed")
+        return changed > 0
+    }
+
+    /** The received messages still unread ("sms:12", "mms:7"), for Mark all as read's Undo. */
+    fun unreadKeys(): Set<String> {
+        val keys = HashSet<String>()
+        resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "read = 0 AND type = ${Telephony.Sms.MESSAGE_TYPE_INBOX}", null, null)?.use { c -> while (c.moveToNext()) keys += "sms:${c.getLong(0)}" }
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "read = 0 AND msg_box = ${Telephony.Mms.MESSAGE_BOX_INBOX}", null, null)?.use { c -> while (c.moveToNext()) keys += "mms:${c.getLong(0)}" }
+        return keys
+    }
+
+    /** Mark all as read (SPEC §5.2.5): every received message read and seen. */
+    fun markAllRead() {
+        val values = ContentValues().apply {
+            put("read", 1)
+            put("seen", 1)
+        }
+        resolver.update(Telephony.Sms.CONTENT_URI, values, "read = 0 OR seen = 0", null)
+        resolver.update(Telephony.Mms.CONTENT_URI, values, "read = 0 OR seen = 0", null)
+    }
+
+    /** Mark all as read undone: [keys] unread again (as [unreadKeys] gave them). */
+    fun markUnread(keys: Collection<String>) {
+        val unread = ContentValues().apply { put("read", 0) }
+        val sms = keys.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() }
+        val mms = keys.filter { it.startsWith("mms:") }.mapNotNull { it.removePrefix("mms:").toLongOrNull() }
+        sms.chunked(MAX_IN).forEach { ids -> resolver.update(Telephony.Sms.CONTENT_URI, unread, "_id IN (${ids.joinToString(",")})", null) }
+        mms.chunked(MAX_IN).forEach { ids -> resolver.update(Telephony.Mms.CONTENT_URI, unread, "_id IN (${ids.joinToString(",")})", null) }
     }
 
     fun smsUri(id: Long): Uri = Telephony.Sms.CONTENT_URI.buildUpon().appendPath(id.toString()).build()

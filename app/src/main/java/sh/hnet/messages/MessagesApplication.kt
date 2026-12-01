@@ -80,7 +80,9 @@ class MessagesApplication : Application() {
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
 
-    val deletes: DeleteQueue by lazy { DeleteQueue(appScope, store, database) { ConversationShortcuts.prune(this, store) } }
+    val deletes: DeleteQueue by lazy {
+        DeleteQueue(appScope, store, database, threadsDeleted = { ids -> ids.forEach { MessageNotifications.cancelConversation(this, it) } }) { ConversationShortcuts.prune(this, store) }
+    }
 
     /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
     val pendingBodies = MutableStateFlow<Map<Long, String>>(emptyMap())

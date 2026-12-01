@@ -1,5 +1,7 @@
 package sh.hnet.messages.notify
 
+import sh.hnet.messages.data.Conversations
+import sh.hnet.messages.MessagesApplication
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -94,6 +96,11 @@ object MessageNotifications {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** A muted conversation (SPEC §5.10): its messages come and count, but nothing is notified. False when it can't be told. */
+    suspend fun muted(app: MessagesApplication, threadId: Long): Boolean = runCatching {
+        app.database.flags().get(Conversations.key(app.store.participants(threadId)))?.muted() == true
+    }.getOrDefault(false)
+
     /**
      * Posts (or replaces) [threadId]'s notification with its unread received messages, oldest first, as a conversation the system knows (its long-lived shortcut, pushed first; its locus); removes it when nothing is unread any more. Actions: Reply (one person who can be answered; sent as any message, the reply then shown in the notification) and Mark as read. [alert] false updates it silently; [reply] adds the user's reply after the messages (posted right after it was sent, before they are marked read).
      */
@@ -171,6 +178,12 @@ object MessageNotifications {
 
     fun cancelConversation(context: Context, threadId: Long) {
         context.getSystemService(NotificationManager::class.java).cancel(TAG_CONVERSATION, threadId.toInt())
+    }
+
+    /** Every conversation's notification (Mark all as read); the others (not sent, flash) stay. */
+    fun cancelAll(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.activeNotifications.filter { it.tag == TAG_CONVERSATION }.forEach { manager.cancel(it.tag, it.id) }
     }
 
     /**

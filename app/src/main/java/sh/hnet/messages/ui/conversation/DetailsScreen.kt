@@ -2,8 +2,6 @@
 
 package sh.hnet.messages.ui.conversation
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
@@ -22,6 +21,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SnackbarDuration
@@ -49,10 +49,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import sh.hnet.messages.R
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.data.ConversationFlags
 import sh.hnet.messages.model.Addresses
-import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.ui.components.AddressAvatar
 import sh.hnet.messages.ui.components.ConversationAvatar
+import sh.hnet.messages.ui.components.DestructiveButton
 import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.components.SettingsGroup
@@ -62,15 +63,22 @@ import sh.hnet.messages.ui.components.SettingsNote
 import sh.hnet.messages.ui.components.SettingsPage
 import sh.hnet.messages.ui.components.TooltipIconButton
 import sh.hnet.messages.ui.components.conversationTitle
+import sh.hnet.messages.ui.components.dateTime
 import sh.hnet.messages.ui.components.formatAddress
 import sh.hnet.messages.ui.components.settingsRowColors
+import sh.hnet.messages.ui.list.MuteMenu
 
 /**
  * A conversation's details (SPEC §5.3.7a, §5.6, boards 04 and 09), as stage 1a shows them: the avatar, the name and the number with its type, Call and Contact as icon-only pills (Dialer's and Contacts' quick actions), the notification settings; a group's members. Mute, the SIM, Media and files, Archive, Block and Delete join with their stages. Shares the conversation's state (its participants and their contacts).
  */
 @Composable
-fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit, onOpenSendingSettings: () -> Unit) {
+fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNumber: (String) -> Unit, onOpenSendingSettings: () -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onDelete: (Set<String>, String) -> Unit) {
     val sim by model.sim.collectAsStateWithLifecycle()
+    val flags by model.flags.collectAsStateWithLifecycle()
+    val archivedNow by model.archived.collectAsStateWithLifecycle()
+    var choosingMute by rememberSaveable { mutableStateOf(false) }
+    val archivedOne = stringResource(R.string.msg_archived, 1)
+    val deletedConversation = stringResource(R.string.msg_conversation_deleted)
     var choosingSim by rememberSaveable { mutableStateOf(false) }
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -109,10 +117,24 @@ fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNum
         SettingsGroup {
             row { shapes ->
                 SettingsLinkRow(shapes, R.drawable.ic_notifications, stringResource(R.string.label_notifications)) {
-                    val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        .putExtra(Settings.EXTRA_CHANNEL_ID, MessageNotifications.CHANNEL_MESSAGES)
-                    tell(runCatching { context.startActivity(intent) }.isSuccess)
+                    tell(runCatching { context.startActivity(conversationNotificationSettings(context, model.threadNow())) }.isSuccess)
+                }
+            }
+            // Mute (SPEC §5.3.7a, §5.10): its state, and the times in the family's menu under the row
+            row { shapes ->
+                val muted = flags?.muted() == true
+                val until = flags?.mutedUntil
+                val state = when {
+                    !muted || until == null -> stringResource(R.string.label_not_muted)
+                    until == ConversationFlags.FOREVER -> stringResource(R.string.label_muted)
+                    else -> stringResource(R.string.label_muted_until, dateTime(until))
+                }
+                Box {
+                    SettingsNavigationRow(shapes, R.drawable.ic_notifications_off, stringResource(R.string.tooltip_mute), state) { if (muted) model.mute(null) else choosingMute = true }
+                    MuteMenu(expanded = choosingMute, onDismiss = { choosingMute = false }, onChoose = { time ->
+                        choosingMute = false
+                        model.mute(time)
+                    })
                 }
             }
             // Two SIMs: the conversation's, chosen here as above Send (SPEC §5.3.7a)
@@ -145,6 +167,24 @@ fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNum
                 }
             }
             SettingsNote(stringResource(R.string.msg_group_cant_leave))
+        }
+        // Archive and Delete at the end (SPEC §5.3.7a): both leave for the list, which says so with Undo
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val archived = archivedNow
+            OutlinedButton(
+                onClick = {
+                    val undoArchive = model.archive(!archived)
+                    if (!archived) onLeave(archivedOne, undoArchive)
+                },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                Icon(painterResource(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive), contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(stringResource(if (archived) R.string.tooltip_unarchive else R.string.tooltip_archive), modifier = Modifier.padding(start = 8.dp))
+            }
+            DestructiveButton(stringResource(R.string.menu_delete_conversation), R.drawable.ic_delete, onClick = {
+                onLeave("", null)
+                onDelete(setOf(model.deleteKey()), deletedConversation)
+            })
         }
     }
 }

@@ -325,7 +325,7 @@ class MmsDownloads(private val app: MessagesApplication) {
     }
 
     private suspend fun notify(threadId: Long, alert: Boolean) {
-        if (app.visibleThread.value == threadId) return
+        if (app.visibleThread.value == threadId || MessageNotifications.muted(app, threadId)) return
         try {
             val colors = app.preferences.display.first().avatarColors
             MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = alert)

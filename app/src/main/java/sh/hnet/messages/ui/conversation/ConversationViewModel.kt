@@ -46,8 +46,10 @@ import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.MmsSettings
 import sh.hnet.messages.SendingSettings
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.data.ConversationFlags
 import sh.hnet.messages.data.ConversationSim
 import sh.hnet.messages.data.Conversations
+import sh.hnet.messages.data.DeleteQueue
 import sh.hnet.messages.data.Draft
 import sh.hnet.messages.data.MessageMeta
 import sh.hnet.messages.mms.MmsDownloads
@@ -65,6 +67,7 @@ import sh.hnet.messages.model.GroupSend
 import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.MmsLimits
 import sh.hnet.messages.model.MmsPacking
+import sh.hnet.messages.model.MuteFor
 import sh.hnet.messages.model.OutgoingAttachment
 import sh.hnet.messages.model.RememberedSim
 import sh.hnet.messages.model.SendOutcome
@@ -79,6 +82,7 @@ import sh.hnet.messages.phone.PhoneProblems
 import sh.hnet.messages.phone.PhoneStateWatcher
 import sh.hnet.messages.phone.Sims
 import sh.hnet.messages.sms.SmsSender
+import sh.hnet.messages.ui.list.FlagsUndo
 
 /**
  * One conversation as the screen shows it.
@@ -598,6 +602,41 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
 
     /** Separate messages written (SPEC §5.6): to how many, and for how many they couldn't be (theirs wait as drafts); the screen goes back to the list, saying so. */
     data class SeparateResult(val sent: Int, val failed: Int)
+
+    /** The conversation's pins, archive and mute (SPEC §5.10), by its address set; null while nothing is set. */
+    val flags: StateFlow<ConversationFlags?> = state.map { it.addresses }.distinctUntilChanged()
+        .flatMapLatest { addresses -> if (addresses.isEmpty()) flowOf(null) else app.database.flags().observe(Conversations.key(addresses)).catch { emit(null) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Archived now: as of its newest message (one after it brought it back – review: the menu said Unarchive then). */
+    val archived: StateFlow<Boolean> = combine(flags, state) { flags, state -> flags?.archived(newest(state)) == true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private fun newest(state: ConversationState): Long = state.items.filterIsInstance<ConversationItem.Bubble>().maxOfOrNull { it.message.date } ?: 0L
+
+    /** Archived now (as of its newest message), or back from Archive; returns its Undo, which puts the flags back as they were (a pin too). In the app's scope: the screen leaves right after. */
+    fun archive(on: Boolean): () -> Unit {
+        val addresses = state.value.addresses.takeIf { it.isNotEmpty() } ?: return {}
+        val latest = newest(state.value).takeIf { it > 0 } ?: System.currentTimeMillis()
+        return FlagsUndo.change(app, listOf(Conversations.key(addresses))) { _, flags -> if (on) flags.copy(archivedAt = latest, pinned = false) else flags.copy(archivedAt = null) }
+    }
+
+    /** Muted for [time], or unmuted (null); a mute takes the conversation's notification away. */
+    fun mute(time: MuteFor?) {
+        val addresses = state.value.addresses.takeIf { it.isNotEmpty() } ?: return
+        val until = time?.until(System.currentTimeMillis())
+        val threadId = thread.value
+        app.appScope.launch(Dispatchers.IO) {
+            runCatching { app.database.flags().update(Conversations.key(addresses)) { it.copy(mutedUntil = until) } }
+            if (until != null) MessageNotifications.cancelConversation(app, threadId)
+        }
+    }
+
+    /** The conversation's thread now (it may have moved since the screen opened). */
+    fun threadNow(): Long = thread.value
+
+    /** The key a delete of this whole conversation goes by ([DeleteQueue.thread]). */
+    fun deleteKey(): String = DeleteQueue.thread(thread.value)
 
     /** Each person's message gone (separate SMS, SPEC §5.6): the screen goes back to the list, saying to how many. */
     val sentSeparately = MutableSharedFlow<SeparateResult>(extraBufferCapacity = 1)

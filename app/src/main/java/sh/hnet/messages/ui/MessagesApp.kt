@@ -66,6 +66,7 @@ import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.conversation.ConversationScreen
 import sh.hnet.messages.ui.conversation.ConversationViewModel
 import sh.hnet.messages.ui.conversation.DetailsScreen
+import sh.hnet.messages.ui.list.ArchiveScreen
 import sh.hnet.messages.ui.list.ConversationListScreen
 import sh.hnet.messages.ui.newconversation.NewConversationScreen
 import sh.hnet.messages.ui.newconversation.NewConversationViewModel
@@ -175,6 +176,25 @@ fun MessagesApp(request: OpenRequest?) {
             openConversation(stack, threadId)
         }
     }
+    // What a page did, with its Undo, said in the shell: the snackbar and its Undo outlive the page (a selection's archive, Mark all as read)
+    val showUndoable: (String, () -> Unit) -> Unit = { message, undo ->
+        val undoLabel = app.getString(R.string.button_undo)
+        scope.launch {
+            snackbars.currentSnackbarData?.dismiss()
+            if (snackbars.showSnackbar(message, actionLabel = undoLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+    // A conversation archived or deleted from inside it (its menu, Details): back to where it was opened from – the list or Archive –, with what happened and its Undo
+    val leaveConversation: (String, (() -> Unit)?) -> Unit = { message, undo ->
+        while (stack.size > 1 && (stack.last() is Screen.Conversation || stack.last() is Screen.Details)) stack.removeAt(stack.lastIndex)
+        if (message.isNotEmpty()) {
+            val undoLabel = app.getString(R.string.button_undo)
+            scope.launch {
+                snackbars.currentSnackbarData?.dismiss()
+                if (snackbars.showSnackbar(message, actionLabel = undo?.let { undoLabel }, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo?.invoke()
+            }
+        }
+    }
     // Several recipients (SPEC §5.5 Next): their conversation, the existing one if there is one
     val messageGroup: (List<String>) -> Unit = { numbers ->
         if (opening?.isActive != true) opening = scope.launch {
@@ -213,7 +233,18 @@ fun MessagesApp(request: OpenRequest?) {
                 },
                 entryProvider = entryProvider {
                     entry<Screen.Home> {
-                        ConversationListScreen(onOpenConversation = { openConversation(stack, it) }, onNewConversation = { stack.add(Screen.NewConversation) }, onOpenSettings = { stack.add(Screen.Settings) })
+                        ConversationListScreen(
+                            onOpenConversation = { openConversation(stack, it) },
+                            onNewConversation = { stack.add(Screen.NewConversation) },
+                            onOpenSettings = { stack.add(Screen.Settings) },
+                            onOpenArchive = { stack.add(Screen.Archive) },
+                            onDelete = deleteWithUndo,
+                            onUndoable = showUndoable,
+                        )
+                    }
+                    entry<Screen.Archive> {
+                        // A conversation opened from Archive comes back to it
+                        ArchiveScreen(onBack = back, onOpenConversation = { stack.add(Screen.Conversation(it)) }, onDelete = deleteWithUndo, onUndoable = showUndoable)
                     }
                     entry<Screen.NewConversation> {
                         val model = viewModel { NewConversationViewModel(app, createSavedStateHandle()) }
@@ -229,6 +260,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onMessageNumber = messageNumber,
                             onDelete = deleteWithUndo,
                             onOpenSendingSettings = { stack.add(Screen.SettingsSending) },
+                            onLeave = leaveConversation,
                             onSentSeparately = { result ->
                                 // Only this conversation leaves: a page opened over it meanwhile stays (review)
                                 if (stack.lastOrNull() == key) back()
@@ -239,7 +271,7 @@ fun MessagesApp(request: OpenRequest?) {
                     }
                     entry<Screen.Details> { key ->
                         val model = viewModel { ConversationViewModel(app, key.threadId) }
-                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber, onOpenSendingSettings = { stack.add(Screen.SettingsSending) })
+                        DetailsScreen(model, onBack = back, onMessageNumber = messageNumber, onOpenSendingSettings = { stack.add(Screen.SettingsSending) }, onLeave = leaveConversation, onDelete = deleteWithUndo)
                     }
                     entry<Screen.Settings> {
                         SettingsRootScreen(

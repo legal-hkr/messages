@@ -3,14 +3,18 @@
 package sh.hnet.messages.ui.conversation
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
+import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -41,9 +45,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -67,6 +76,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipEntry
@@ -95,6 +105,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.hnet.messages.R
+import sh.hnet.messages.data.ConversationFlags
 import sh.hnet.messages.model.AddressKind
 import sh.hnet.messages.model.Addresses
 import sh.hnet.messages.model.Attachment
@@ -104,9 +115,12 @@ import sh.hnet.messages.model.ConversationItem
 import sh.hnet.messages.model.MediaPage
 import sh.hnet.messages.model.Message
 import sh.hnet.messages.model.MmsPacking
+import sh.hnet.messages.model.MuteFor
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.Transport
+import sh.hnet.messages.notify.ConversationShortcuts
+import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.phone.Access
 import sh.hnet.messages.phone.Region
 import sh.hnet.messages.ui.components.ConfirmDestructiveDialog
@@ -120,6 +134,7 @@ import sh.hnet.messages.ui.components.conversationTitle
 import sh.hnet.messages.ui.components.dayLabel
 import sh.hnet.messages.ui.components.firstName
 import sh.hnet.messages.ui.components.formatAddress
+import sh.hnet.messages.ui.list.MuteMenu
 import sh.hnet.messages.ui.viewer.LocalMediaOrigins
 import sh.hnet.messages.ui.viewer.MediaOrigins
 import sh.hnet.messages.ui.viewer.ViewerActions
@@ -131,7 +146,7 @@ import sh.hnet.messages.ui.viewer.ViewerHost
  * @param onDelete Deletes messages (keys) with Undo; the shell's snackbar says [String]
  */
 @Composable
-fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit) {
+fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
@@ -142,6 +157,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val attached by model.attachments.collectAsStateWithLifecycle()
     val adding by model.adding.collectAsStateWithLifecycle()
     val recording by model.recording.collectAsStateWithLifecycle()
+    val flags by model.flags.collectAsStateWithLifecycle()
+    val archived by model.archived.collectAsStateWithLifecycle()
+    val archivedOne = stringResource(R.string.msg_archived, 1)
+    val deletedConversation = stringResource(R.string.msg_conversation_deleted)
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
     val locale = LocalConfiguration.current.locales[0]
@@ -385,6 +404,24 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         TooltipIconButton(R.drawable.ic_call, stringResource(R.string.button_call), {
                             if (!Intents.dial(context, single)) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) }
                         })
+                    }
+                    if (state.loaded) {
+                        ConversationMenu(
+                            flags = flags,
+                            archived = archived,
+                            onDetails = onOpenDetails,
+                            onArchive = { on ->
+                                val undoArchive = model.archive(on)
+                                // Archived, it leaves the list: back there, with Undo (SPEC §5.10)
+                                if (on) onLeave(archivedOne, undoArchive)
+                            },
+                            onMute = model::mute,
+                            onNotifications = { runCatching { context.startActivity(conversationNotificationSettings(context, model.threadNow())) } },
+                            onDelete = {
+                                onLeave("", null)
+                                onDelete(setOf(model.deleteKey()), deletedConversation)
+                            },
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, scrolledContainerColor = barColor),
@@ -828,3 +865,56 @@ private val COMPOSER_INSET = 12.dp
 
 /** M3's FAB menu keeps 16 dp at its start and under its button (`FloatingActionButtonMenu`). */
 private val FAB_MENU_INSET = 16.dp
+
+/**
+ * The conversation's menu (SPEC §5.3.1, board 03), in the family's groups: Details; Archive or Unarchive, Mute (its times) or Unmute, Notification settings (the system's page for this conversation); Delete conversation in the error color. Search in this conversation and Media and files join with their parts, Block with blocking.
+ */
+@Composable
+private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var muting by remember { mutableStateOf(false) }
+    val muted = flags?.muted() == true
+    class Item(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val error: Boolean = false, val action: () -> Unit)
+    val groups = listOf(
+        listOf(Item(R.drawable.ic_info, R.string.title_details, action = onDetails)),
+        listOf(
+            Item(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive, if (archived) R.string.tooltip_unarchive else R.string.tooltip_archive) { onArchive(!archived) },
+            Item(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, if (muted) R.string.tooltip_unmute else R.string.tooltip_mute) { if (muted) onMute(null) else muting = true },
+            Item(R.drawable.ic_open_in_new, R.string.label_notifications, action = onNotifications),
+        ),
+        listOf(Item(R.drawable.ic_delete, R.string.menu_delete_conversation, error = true, action = onDelete)),
+    )
+    Box {
+        TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.content_description_more), { open = true })
+        DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
+            groups.forEachIndexed { groupIndex, items ->
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groups.size)) {
+                    items.forEachIndexed { index, item ->
+                        val color = if (item.error) MaterialTheme.colorScheme.error else Color.Unspecified
+                        DropdownMenuItem(
+                            text = { Text(stringResource(item.label), maxLines = 1, overflow = TextOverflow.Ellipsis, color = color) },
+                            leadingIcon = { Icon(painterResource(item.icon), contentDescription = null, tint = if (item.error) MaterialTheme.colorScheme.error else LocalContentColor.current, modifier = Modifier.size(20.dp)) },
+                            shape = MenuDefaults.itemShape(index, items.size).shape,
+                            onClick = {
+                                open = false
+                                item.action()
+                            },
+                        )
+                    }
+                }
+                if (groupIndex < groups.lastIndex) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+            }
+        }
+        MuteMenu(expanded = muting, onDismiss = { muting = false }, onChoose = { time ->
+            muting = false
+            onMute(time)
+        })
+    }
+}
+
+/** The system's notification settings for this conversation (SPEC §5.3.1): the messages channel, narrowed to the conversation's shortcut. */
+fun conversationNotificationSettings(context: android.content.Context, threadId: Long): Intent =
+    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, MessageNotifications.CHANNEL_MESSAGES)
+        .putExtra(Settings.EXTRA_CONVERSATION_ID, ConversationShortcuts.id(threadId))

@@ -11,10 +11,14 @@ import kotlinx.coroutines.launch
 import sh.hnet.messages.provider.MessageStore
 
 /**
- * Deleting messages with Undo (SPEC §2.6; the family's delayed delete where data lives in a system provider, as Contacts' `DeleteQueue`): the messages leave the conversation at once, the provider is told only when the Undo snackbar has gone or the app has left the screen. One delete waits at a time: the next one carries out the one before.
+ * Deleting messages – or whole conversations, as "thread:<id>" ([thread]) – with Undo (SPEC §2.6; the family's delayed delete where data lives in a system provider, as Contacts' `DeleteQueue`): the messages leave the conversation at once, the provider is told only when the Undo snackbar has gone or the app has left the screen. One delete waits at a time: the next one carries out the one before.
  */
-class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase, private val deleted: () -> Unit = {}) {
+class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase, private val threadsDeleted: (List<Long>) -> Unit = {}, private val deleted: () -> Unit = {}) {
     private val _waiting = MutableStateFlow<Set<String>?>(null)
+
+    /** When the waiting delete was asked for: a whole conversation loses only the messages it had then (review: one arriving during the Undo went too). */
+    @Volatile
+    private var askedAt = 0L
 
     /** The messages (keys) whose delete can still be undone. */
     val waiting: StateFlow<Set<String>?> = _waiting
@@ -27,6 +31,7 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
     fun delete(keys: Set<String>) {
         commit()
         _hidden.update { it + keys }
+        askedAt = System.currentTimeMillis()
         _waiting.value = keys
     }
 
@@ -39,10 +44,25 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
     /** Carries the waiting delete out. Safe to call when nothing waits. */
     fun commit() {
         val keys = _waiting.value ?: return
+        val upTo = askedAt
         _waiting.value = null
         // In the app's scope, not a screen's: the delete is done even when the page that asked for it is gone
         scope.launch(Dispatchers.IO) {
             try {
+                // Whole conversations ("thread:12", SPEC §5.10): their messages, draft and the app's flags go; their SIM stays, a setting of the person's
+                val threads = keys.filter { it.startsWith(THREAD) }.mapNotNull { it.removePrefix(THREAD).toLongOrNull() }
+                if (threads.isNotEmpty()) {
+                    val sets = threads.map { Conversations.key(store.participants(it)) }.filter { it.isNotEmpty() }
+                    // Their messages' own rows in the app's database too (an SMS id can come back; review)
+                    val messages = threads.flatMap { store.messageKeys(it, upTo) }
+                    store.deleteThreads(threads, upTo)
+                    database.meta().deleteAll(messages)
+                    database.sending().delete(messages.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
+                    threads.forEach { database.drafts().delete(it) }
+                    database.flags().delete(sets)
+                    // Their notifications go with them (review)
+                    threadsDeleted(threads)
+                }
                 store.delete(keys)
                 // What the app kept about them goes too
                 database.meta().deleteAll(keys.toList())
@@ -60,8 +80,13 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
         }
     }
 
-    private companion object {
-        const val TAG = "DeleteQueue"
-        const val LINGER = 1_000L
+    companion object {
+        /** A whole conversation's key in a delete: "thread:" and its thread. */
+        const val THREAD = "thread:"
+
+        fun thread(threadId: Long): String = "$THREAD$threadId"
+
+        private const val TAG = "DeleteQueue"
+        private const val LINGER = 1_000L
     }
 }

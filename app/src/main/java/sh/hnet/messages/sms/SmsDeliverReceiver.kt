@@ -55,7 +55,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 if (threadId == null) {
                     // Not in the provider: the notification keeps the sender and the text, so the message isn't lost silently
                     MessageNotifications.showNotStored(app, address, body)
-                } else if (app.visibleThread.value != threadId) {
+                } else if (app.visibleThread.value != threadId && !MessageNotifications.muted(app, threadId)) {
                     try {
                         val colors = app.preferences.display.first().avatarColors
                         MessageNotifications.showConversation(app, app.store, app.people, threadId, colors)

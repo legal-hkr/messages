@@ -4,10 +4,12 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -15,23 +17,31 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.contacts.Person
+import sh.hnet.messages.data.ConversationFlags
 import sh.hnet.messages.data.ConversationSim
 import sh.hnet.messages.data.Conversations
+import sh.hnet.messages.data.DeleteQueue
 import sh.hnet.messages.model.Conversation
+import sh.hnet.messages.model.MuteFor
+import sh.hnet.messages.model.Organizing
 import sh.hnet.messages.model.RememberedSim
 import sh.hnet.messages.model.Sim
 import sh.hnet.messages.model.SimChoice
 import sh.hnet.messages.model.Snippet
 import sh.hnet.messages.model.Snippets
 import sh.hnet.messages.model.Who
+import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.phone.Access
 
 /**
@@ -39,8 +49,13 @@ import sh.hnet.messages.phone.Access
  *
  * @param people The participants' contacts by address
  * @param member The name of the group member [snippet] names, when it does
+ * @param pinned Pinned (SPEC §5.2.2): in the group at the top
+ * @param muted Muted now (SPEC §5.10): the icon after its name
  */
-data class ConversationRow(val conversation: Conversation, val people: Map<String, Person>, val snippet: Snippet, val member: String?, val sim: String? = null)
+data class ConversationRow(val conversation: Conversation, val people: Map<String, Person>, val snippet: Snippet, val member: String?, val sim: String? = null, val pinned: Boolean = false, val muted: Boolean = false) {
+    /** Its key for the app's flags: the address set. */
+    val key: String get() = Conversations.key(conversation.addresses)
+}
 
 sealed interface ListState {
     data object Loading : ListState
@@ -52,14 +67,22 @@ sealed interface ListState {
 }
 
 /**
- * The conversation list: read from the provider when someone looks, again after every change of the messages or the contacts (debounced 300 ms), and when access may have changed (back on screen).
+ * The conversation list: read from the provider when someone looks, again after every change of the messages or the contacts (debounced 300 ms), and when access may have changed (back on screen). With [archive], the Archive page's list (SPEC §5.10): the archived conversations only; else every other one, the pinned first. Conversations being deleted (Undo still waiting) are left out.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class ConversationListViewModel(application: Application) : AndroidViewModel(application) {
+class ConversationListViewModel(application: Application, private val archive: Boolean = false) : AndroidViewModel(application) {
     private val app = application as MessagesApplication
 
     /** Bumped when the screen comes back: the role may have been given or taken meanwhile. */
     private val access = MutableStateFlow(0)
+
+    /** A tick each minute while the list is watched. */
+    private val minutes = flow {
+        while (true) {
+            emit(Unit)
+            delay(60_000)
+        }
+    }
 
     /** Rows read last, kept through a read that fails. */
     private var last: ListState.Ready? = null
@@ -73,6 +96,11 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
             .combine(app.simList) { drafts, sims -> drafts to sims }
             .combine(app.database.sims().observeAll().catch { emit(emptyList()) }) { (drafts, sims), remembered -> Triple(drafts, sims, remembered.associateBy { it.addresses }) }
             .mapLatest { (drafts, sims, remembered) -> read(drafts, sims, remembered) }
+            // Pins, archive and mute, and the deletes waiting for their Undo: applied to what was read, without reading again
+            .combine(app.database.flags().observeAll().catch { emit(emptyList()) }) { read, flags -> read to flags.associateBy { it.addresses } }
+            .combine(app.deletes.hidden) { (read, flags), hidden -> Triple(read, flags, hidden) }
+            // Once a minute too: a mute that ran out leaves the row (review)
+            .combine(minutes) { (read, flags, hidden), _ -> arrange(read, flags, hidden) }
     }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ListState.Loading)
@@ -105,8 +133,88 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
         last ?: ListState.Ready(emptyList())
     }
 
+    /** The rows as this list shows them: archived or not, flags applied, pinned first (newest first among them, SPEC §5.2.2), those being deleted out. */
+    private fun arrange(read: ListState, flags: Map<String, ConversationFlags>, hidden: Set<String>): ListState {
+        if (read !is ListState.Ready) return read
+        val now = System.currentTimeMillis()
+        val stale = ArrayList<String>()
+        val rows = read.rows.mapNotNull { row ->
+            if (DeleteQueue.thread(row.conversation.threadId) in hidden) return@mapNotNull null
+            // A thread without readable addresses has no flags (they would be shared by every such thread; review)
+            val kept = flags[row.key]?.takeIf { row.key.isNotEmpty() }
+            // Brought back by a newer message: its old archive time goes, or deleting that message would archive it again (review)
+            if (kept?.archivedAt != null && !kept.archived(row.conversation.latest.date)) stale += row.key
+            if (kept?.archived(row.conversation.latest.date) == true != archive) return@mapNotNull null
+            row.copy(pinned = !archive && kept?.pinned == true, muted = kept?.muted(now) == true)
+        }
+        if (stale.isNotEmpty()) app.appScope.launch(Dispatchers.IO) { stale.forEach { key -> runCatching { app.database.flags().update(key) { it.copy(archivedAt = null) } } } }
+        return ListState.Ready(rows.filter { it.pinned } + rows.filter { !it.pinned })
+    }
+
+
     fun refreshAccess() {
         access.value++
+    }
+
+    private fun flagsLater(rows: List<ConversationRow>, change: (ConversationFlags) -> ConversationFlags) {
+        app.appScope.launch(Dispatchers.IO) { rows.filter { it.key.isNotEmpty() }.forEach { row -> runCatching { app.database.flags().update(row.key, change) } } }
+    }
+
+    /** Pins [rows] (SPEC §5.2.2); false when that would make more than five, and nothing is pinned. */
+    fun pin(rows: List<ConversationRow>, on: Boolean): Boolean {
+        if (on) {
+            val pinned = (state.value as? ListState.Ready)?.rows?.count { it.pinned } ?: 0
+            if (!Organizing.canPin(pinned, rows.count { !it.pinned })) return false
+        }
+        flagsLater(rows) { it.copy(pinned = on) }
+        return true
+    }
+
+    /** Archives [rows] (SPEC §5.10) as of their newest message – a later one brings them back –, unpinned; or brings them back. Returns its Undo, which puts every flag back as it was (a pin too; review). */
+    fun archive(rows: List<ConversationRow>, on: Boolean): () -> Unit = FlagsUndo.change(app, rows.map { it.key }) { key, flags ->
+        val row = rows.first { it.key == key }
+        if (on) flags.copy(archivedAt = row.conversation.latest.date, pinned = false) else flags.copy(archivedAt = null)
+    }
+
+    /** Mutes [rows] for [time] (SPEC §5.10), or unmutes them (null); their notifications go. */
+    fun mute(rows: List<ConversationRow>, time: MuteFor?) {
+        val until = time?.until(System.currentTimeMillis())
+        app.appScope.launch(Dispatchers.IO) {
+            rows.forEach { row ->
+                runCatching { app.database.flags().update(row.key) { it.copy(mutedUntil = until) } }
+                if (until != null) MessageNotifications.cancelConversation(app, row.conversation.threadId)
+            }
+        }
+    }
+
+    /** Mark read or unread (SPEC §5.10): read, their notifications go; unread, each one's newest received message. */
+    fun markRead(rows: List<ConversationRow>, read: Boolean) {
+        app.appScope.launch(Dispatchers.IO) {
+            rows.forEach { row ->
+                runCatching {
+                    if (read) {
+                        app.store.markRead(row.conversation.threadId)
+                        MessageNotifications.cancelConversation(app, row.conversation.threadId)
+                    } else {
+                        app.store.markUnread(row.conversation.threadId)
+                    }
+                }.onFailure { Log.w(TAG, "Couldn't mark a conversation: ${it.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    /** Mark all as read (SPEC §5.2.5): the messages it made read, for Undo; empty when it failed. */
+    suspend fun markAllRead(): Set<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val keys = app.store.unreadKeys()
+            app.store.markAllRead()
+            MessageNotifications.cancelAll(app)
+            keys
+        }.getOrDefault(emptySet())
+    }
+
+    fun undoMarkAllRead(keys: Set<String>) {
+        app.appScope.launch(Dispatchers.IO) { runCatching { app.store.markUnread(keys) } }
     }
 
     private companion object {
@@ -116,3 +224,24 @@ class ConversationListViewModel(application: Application) : AndroidViewModel(app
 
 /** A draft of attachments alone, on the list: what it is (the same word in every language). */
 private const val MMS_DRAFT = "MMS"
+
+/** Flag changes with their Undo: what each conversation had before is kept and put back exactly. */
+object FlagsUndo {
+    fun change(app: MessagesApplication, keys: List<String>, change: (String, ConversationFlags) -> ConversationFlags): () -> Unit {
+        val before = ConcurrentHashMap<String, ConversationFlags>()
+        val job = app.appScope.launch(Dispatchers.IO) {
+            keys.filter { it.isNotEmpty() }.forEach { key ->
+                runCatching {
+                    before[key] = app.database.flags().get(key) ?: ConversationFlags(key)
+                    app.database.flags().update(key) { change(key, it) }
+                }
+            }
+        }
+        return {
+            app.appScope.launch(Dispatchers.IO) {
+                job.join()
+                before.forEach { (key, flags) -> runCatching { if (flags.empty) app.database.flags().delete(listOf(key)) else app.database.flags().put(flags) } }
+            }
+        }
+    }
+}

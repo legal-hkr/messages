@@ -6,13 +6,16 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -31,7 +35,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
@@ -39,64 +45,107 @@ import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.R
+import sh.hnet.messages.data.DeleteQueue
 import sh.hnet.messages.model.AttachmentKind
+import sh.hnet.messages.model.MuteFor
+import sh.hnet.messages.model.Organizing
 import sh.hnet.messages.model.Snippet
 import sh.hnet.messages.model.Who
 import sh.hnet.messages.phone.PhoneProblem
 import sh.hnet.messages.phone.PhoneProblems
 import sh.hnet.messages.phone.PhoneStateWatcher
+import sh.hnet.messages.ui.components.ConfirmDestructiveDialog
 import sh.hnet.messages.ui.components.ConversationAvatar
 import sh.hnet.messages.ui.components.EmptyState
 import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbarLift
+import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.components.ProblemCard
 import sh.hnet.messages.ui.components.SimChip
 import sh.hnet.messages.ui.components.TooltipIconButton
 import sh.hnet.messages.ui.components.conversationTitle
 import sh.hnet.messages.ui.components.formatCount
 import sh.hnet.messages.ui.components.listTime
+import sh.hnet.messages.ui.conversation.SelectionBar
 import sh.hnet.messages.ui.welcome.AccessCards
 import sh.hnet.messages.ui.welcome.rememberAccess
 
 /**
- * The conversation list, the app's home (SPEC §5.2, boards 01–02): the access cards, then every conversation newest first. Stage 1a reads only; the search bar (3a), the New conversation button (1b-2), pins, swipes and selection come with their stages – until search, the top bar is the app's name with the app menu.
+ * The conversation list, the app's home (SPEC §5.2, boards 01–02): the access cards, then the pinned conversations as a group at the top, then every other one newest first – archived ones aside, on the Archive page. A long press selects (SPEC §5.2.4, as Contacts' list): the selection's bar and floating toolbar – Pin, Archive, Mark read or unread, Mute, Delete. Until search (3a-3) the top bar is the app's name with the app menu.
  */
 @Composable
-fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit) {
-    val model: ConversationListViewModel = viewModel()
+fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
+    val app = LocalContext.current.applicationContext as MessagesApplication
+    // Made by hand: the default factory finds no one-argument constructor (review: the list crashed on start)
+    val model: ConversationListViewModel = viewModel { ConversationListViewModel(app) }
+    ListPage(model, archive = false, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onDelete = onDelete, onUndoable = onUndoable)
+}
+
+/** The Archive page (SPEC §5.10): the archived conversations, with the same rows, selection (Unarchive in Archive's place) and deletes. */
+@Composable
+fun ArchiveScreen(onBack: () -> Unit, onOpenConversation: (Long) -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
+    val app = LocalContext.current.applicationContext as MessagesApplication
+    val model: ConversationListViewModel = viewModel(key = "archive") { ConversationListViewModel(app, archive = true) }
+    ListPage(model, archive = true, onBack = onBack, onOpenConversation = onOpenConversation, onNewConversation = {}, onOpenSettings = {}, onOpenArchive = {}, onDelete = onDelete, onUndoable = onUndoable)
+}
+
+@Composable
+private fun ListPage(
+    model: ConversationListViewModel,
+    archive: Boolean,
+    onBack: () -> Unit,
+    onOpenConversation: (Long) -> Unit,
+    onNewConversation: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenArchive: () -> Unit,
+    onDelete: (Set<String>, String) -> Unit,
+    onUndoable: (String, () -> Unit) -> Unit,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     val access = rememberAccess()
     LifecycleResumeEffect(Unit) {
@@ -105,15 +154,48 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation
     }
     // The role given or taken while on screen (the card's dialog): read again
     LaunchedEffect(access.state.role) { model.refreshAccess() }
+    val snackbars = LocalSnackbars.current
+    val scope = rememberCoroutineScope()
+    val rows = (state as? ListState.Ready)?.rows.orEmpty()
+
+    // The selection (SPEC §5.2.4) by thread; conversations gone meanwhile leave it, and an empty one ends it
+    var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    val selected = rows.filter { it.conversation.threadId in selectedIds }
+    LaunchedEffect(rows) { if (selectedIds.isNotEmpty()) selectedIds = selectedIds.filter { id -> rows.any { it.conversation.threadId == id } } }
+    val selecting = selectedIds.isNotEmpty()
+    BackHandler(enabled = selecting) { selectedIds = emptyList() }
+    val toggle: (ConversationRow) -> Unit = { row ->
+        val id = row.conversation.threadId
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+    var askDelete by remember { mutableStateOf<List<ConversationRow>?>(null) }
+    val pinLimit = stringResource(R.string.msg_pin_limit, Organizing.MAX_PINNED)
+    val archivedSaid = stringResource(R.string.msg_archived)
+    val unarchivedSaid = stringResource(R.string.msg_unarchived)
+    val deletedOne = stringResource(R.string.msg_conversation_deleted)
+    val deletedMany = stringResource(R.string.msg_conversations_deleted)
+    val delete: (List<ConversationRow>) -> Unit = { chosen ->
+        onDelete(chosen.mapTo(HashSet()) { DeleteQueue.thread(it.conversation.threadId) }, if (chosen.size == 1) deletedOne else deletedMany.format(chosen.size))
+    }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
-        TopAppBar(
-            title = { Text(stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
-            actions = { AppMenu(onOpenSettings) },
-            scrollBehavior = scroll,
-        )
+        when {
+            selecting -> SelectionBar(selected.size, selected.size == rows.size, onClose = { selectedIds = emptyList() }, onSelectAll = {
+                selectedIds = if (selected.size == rows.size) emptyList() else rows.map { it.conversation.threadId }
+            })
+            archive -> TopAppBar(
+                navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack) },
+                title = { Text(stringResource(R.string.title_archive), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
+                scrollBehavior = scroll,
+            )
+            else -> TopAppBar(
+                title = { Text(stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
+                actions = { AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenSettings = onOpenSettings, onUndoable = onUndoable) },
+                scrollBehavior = scroll,
+            )
+        }
         when (val current = state) {
             ListState.Loading -> Loading()
             ListState.NoRole -> Column(Modifier.fillMaxSize()) {
@@ -121,38 +203,115 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation
                 EmptyState(R.drawable.ic_sms, stringResource(R.string.msg_list_needs_role))
             }
             is ListState.Ready -> {
+                val pinned = current.rows.filter { it.pinned }
+                val others = current.rows.filter { !it.pinned }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    item(key = "cards", contentType = "cards") { AccessCards(access, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-                    // What keeps the phone from sending, one card at a time (SPEC §5.18)
-                    item(key = "phone", contentType = "cards") { PhoneCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                    if (!archive) {
+                        item(key = "cards", contentType = "cards") { AccessCards(access, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                        // What keeps the phone from sending, one card at a time (SPEC §5.18)
+                        item(key = "phone", contentType = "cards") { PhoneCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                    }
                     if (current.rows.isEmpty()) {
-                        item(key = "empty", contentType = "empty") { EmptyState(R.drawable.ic_chat, stringResource(R.string.msg_empty_conversations), Modifier.heightIn(min = 480.dp)) }
+                        item(key = "empty", contentType = "empty") {
+                            if (archive) {
+                                EmptyState(R.drawable.ic_archive, stringResource(R.string.msg_archive_empty), Modifier.heightIn(min = 480.dp))
+                            } else {
+                                EmptyState(R.drawable.ic_chat, stringResource(R.string.msg_empty_conversations), Modifier.heightIn(min = 480.dp))
+                            }
+                        }
                     }
-                    items(current.rows, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        ConversationRowItem(row, onClick = { onOpenConversation(row.conversation.threadId) })
+                    // The pinned ones as one segmented group at the top (SPEC §5.2.2): surfaceContainer, 8 dp from the sides, 20/6 dp corners, 2 dp apart
+                    itemsIndexed(pinned, key = { _, row -> row.conversation.threadId }, contentType = { _, _ -> "pinned" }) { index, row ->
+                        val top = if (index == 0) 20.dp else 6.dp
+                        val bottom = if (index == pinned.lastIndex) 20.dp else 6.dp
+                        ConversationRowItem(
+                            row,
+                            selected = row.conversation.threadId in selectedIds,
+                            onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
+                            onLongClick = { toggle(row) },
+                            shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
+                            modifier = Modifier.animateItem().padding(start = 8.dp, end = 8.dp, bottom = if (index == pinned.lastIndex) 8.dp else 2.dp),
+                        )
                     }
-                    // Room for the FAB under the last row
+                    items(others, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
+                        ConversationRowItem(
+                            row,
+                            selected = row.conversation.threadId in selectedIds,
+                            onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
+                            onLongClick = { toggle(row) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                    // Room for the FAB or the selection's toolbar under the last row
                     item(key = "bottom", contentType = "inset") { Spacer(Modifier.padding(bottom = 88.dp).windowInsetsBottomHeight(WindowInsets.navigationBars)) }
                 }
             }
         }
     }
-        // New conversation (SPEC §5.2): a trial of the owner's, 1 Dec 2026, for the whole family – a pill centred at the bottom with its words, as Google's newer apps, over the family's icon-only FAB in the corner; none without the role (nothing could be sent)
         val lift by animateDpAsState(LocalSnackbarLift.current, MaterialTheme.motionScheme.defaultSpatialSpec())
-        AnimatedVisibility(
-            visible = state is ListState.Ready,
-            enter = scaleIn(),
-            exit = scaleOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + lift.coerceAtLeast(0.dp)),
-        ) {
-            ExtendedFloatingActionButton(
-                onClick = onNewConversation,
-                icon = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
-                text = { Text(stringResource(R.string.title_new_conversation)) },
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
+        if (selecting) {
+            // The selection's actions (SPEC §5.2.4), as Contacts': centred, 40 dp above the navigation bar
+            ListSelectionToolbar(
+                selected,
+                archive = archive,
+                onPin = { on ->
+                    // A sixth asks to unpin one (SPEC §5.2.2)
+                    if (!model.pin(selected, on)) scope.launch { snackbars.showSnackbar(pinLimit, duration = SnackbarDuration.Short) }
+                    selectedIds = emptyList()
+                },
+                onArchive = { on ->
+                    val chosen = selected
+                    val undoArchive = model.archive(chosen, on)
+                    selectedIds = emptyList()
+                    // The rows leave the list: said, with Undo (SPEC §5.2.3) – in the app's shell, so leaving this page doesn't take the Undo away (review)
+                    onUndoable((if (on) archivedSaid else unarchivedSaid).format(chosen.size), undoArchive)
+                },
+                onRead = { read ->
+                    model.markRead(selected, read)
+                    selectedIds = emptyList()
+                },
+                onMute = { time ->
+                    model.mute(selected, time)
+                    selectedIds = emptyList()
+                },
+                onDelete = {
+                    // One at once with Undo; several asked first (SPEC §5.2.4)
+                    if (selected.size == 1) delete(selected) else askDelete = selected
+                    if (selected.size == 1) selectedIds = emptyList()
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 40.dp + lift.coerceAtLeast(0.dp)),
             )
+        } else if (!archive) {
+            // New conversation (SPEC §5.2; the family's decision 9): a pill centred at the bottom with its words; none without the role (nothing could be sent)
+            AnimatedVisibility(
+                visible = state is ListState.Ready,
+                enter = scaleIn(),
+                exit = scaleOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + lift.coerceAtLeast(0.dp)),
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = onNewConversation,
+                    icon = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
+                    text = { Text(stringResource(R.string.title_new_conversation)) },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                )
+            }
         }
+    }
+    askDelete?.let { chosen ->
+        ConfirmDestructiveDialog(
+            icon = R.drawable.ic_delete,
+            title = stringResource(R.string.title_delete_conversations, chosen.size),
+            text = AnnotatedString(stringResource(R.string.msg_delete_messages)),
+            confirmLabel = stringResource(R.string.button_delete),
+            onConfirm = {
+                askDelete = null
+                selectedIds = emptyList()
+                delete(chosen)
+            },
+            onDismiss = { askDelete = null },
+        )
     }
 }
 
@@ -167,51 +326,98 @@ private fun Loading() {
     if (show) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ContainedLoadingIndicator() }
 }
 
-/** The app menu (SPEC §3.1): Archive, Scheduled, Blocked and Mark all as read join Settings with their stages. */
+/** The app menu (SPEC §3.1): Archive; Mark all as read while something is unread (SPEC §5.2.5, with Undo); Settings. Scheduled and Blocked join with their stages. */
 @Composable
-private fun AppMenu(onOpenSettings: () -> Unit) {
+private fun AppMenu(model: ConversationListViewModel, unread: Boolean, onOpenArchive: () -> Unit, onOpenSettings: () -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val markedRead = stringResource(R.string.msg_marked_read)
+    val groups = buildList {
+        add(listOf(Triple(R.drawable.ic_archive, R.string.title_archive, onOpenArchive)))
+        if (unread) {
+            add(listOf(Triple(R.drawable.ic_mark_chat_read, R.string.menu_mark_all_read) {
+                scope.launch {
+                    val keys = model.markAllRead()
+                    // In the shell: the menu leaves the screen with a selection or a page (review)
+                    if (keys.isNotEmpty()) onUndoable(markedRead) { model.undoMarkAllRead(keys) }
+                }
+            }))
+        }
+        add(listOf(Triple(R.drawable.ic_settings, R.string.title_settings, onOpenSettings)))
+    }
     Box {
         TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.content_description_more), { open = true })
         DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.title_settings), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    shape = MenuDefaults.itemShape(0, 1).shape,
-                    onClick = {
-                        open = false
-                        onOpenSettings()
-                    },
-                )
+            groups.forEachIndexed { groupIndex, items ->
+                DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groups.size)) {
+                    items.forEachIndexed { index, (icon, label, action) ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            shape = MenuDefaults.itemShape(index, items.size).shape,
+                            onClick = {
+                                open = false
+                                action()
+                            },
+                        )
+                    }
+                }
+                if (groupIndex < groups.lastIndex) Spacer(Modifier.height(MenuDefaults.GroupSpacing))
             }
         }
     }
 }
 
-/** A row (SPEC §5.2.1): the avatar, the name and the snippet, the time and the unread count; unread rows in stronger type. */
+/**
+ * A row (SPEC §5.2.1): the avatar, the name (with the muted mark) and the snippet, the time and the unread count; unread rows in stronger type. A long press selects; selected, the row is on `secondaryContainer` with 20 dp corners, 8 dp in from the sides, and a check takes the avatar's place (SPEC §5.2.4, as Contacts'). A pinned row is drawn in its group ([shape]).
+ */
 @Composable
-private fun ConversationRowItem(row: ConversationRow, onClick: () -> Unit) {
+private fun ConversationRowItem(row: ConversationRow, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, shape: Shape? = null) {
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
     val conversation = row.conversation
     val unread = conversation.unread > 0
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
+    val inGroup = shape != null
+    val container by animateColorAsState(
+        when {
+            selected -> colors.secondaryContainer
+            inGroup -> colors.surfaceContainer
+            else -> colors.surface
+        },
+        MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "rowContainer",
+    )
+    val clip = shape ?: if (selected) RoundedCornerShape(20.dp) else RectangleShape
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (selected && !inGroup) 8.dp else 0.dp)
+            .clip(clip)
+            .background(container)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .heightIn(min = 72.dp)
+            .padding(horizontal = if (inGroup || selected) 8.dp else 16.dp, vertical = 8.dp),
     ) {
-        ConversationAvatar(conversation.addresses, row.people, 48.dp)
+        Crossfade(selected, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "rowAvatar") { isSelected ->
+            if (isSelected) SelectedMark(48.dp) else ConversationAvatar(conversation.addresses, row.people, 48.dp)
+        }
         Column(Modifier.weight(1f)) {
-            Text(
-                conversationTitle(context, conversation.addresses, row.people, lastFirst),
-                style = type.bodyLarge,
-                fontWeight = if (unread) FontWeight.SemiBold else null,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    conversationTitle(context, conversation.addresses, row.people, lastFirst),
+                    style = type.bodyLarge,
+                    fontWeight = if (unread) FontWeight.SemiBold else null,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                // Muted (SPEC §5.2.1): notifications_off after the name
+                if (row.muted) Icon(painterResource(R.drawable.ic_notifications_off), contentDescription = stringResource(R.string.content_description_muted), tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            }
             SnippetLine(row, unread)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -228,6 +434,77 @@ private fun ConversationRowItem(row: ConversationRow, onClick: () -> Unit) {
     }
 }
 
+/** A selected row's avatar (SPEC §5.2.4, Contacts'): a primary circle with a check. */
+@Composable
+private fun SelectedMark(size: Dp) {
+    Box(Modifier.size(size).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+    }
+}
+
+/**
+ * The list selection's actions (SPEC §5.2.4) in a floating toolbar, as Contacts': Pin or Unpin (not in Archive), Archive or Unarchive, Mark as read (while any is unread) or unread, Mute (its times in the family's menu) or Unmute (while all are muted), Delete last in the error color. Add to contacts and Block come with the unknown senders and blocking (3b).
+ */
+@Composable
+private fun ListSelectionToolbar(
+    selected: List<ConversationRow>,
+    archive: Boolean,
+    onPin: (Boolean) -> Unit,
+    onArchive: (Boolean) -> Unit,
+    onRead: (Boolean) -> Unit,
+    onMute: (MuteFor?) -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val allPinned = selected.isNotEmpty() && selected.all { it.pinned }
+    val anyUnread = selected.any { it.conversation.unread > 0 }
+    val allMuted = selected.isNotEmpty() && selected.all { it.muted }
+    var muting by remember { mutableStateOf(false) }
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+        expandedShadowElevation = 3.dp,
+        modifier = modifier,
+    ) {
+        if (!archive) {
+            TooltipIconButton(if (allPinned) R.drawable.ic_keep_off else R.drawable.ic_push_pin, stringResource(if (allPinned) R.string.tooltip_unpin else R.string.tooltip_pin), { onPin(!allPinned) })
+        }
+        TooltipIconButton(if (archive) R.drawable.ic_unarchive else R.drawable.ic_archive, stringResource(if (archive) R.string.tooltip_unarchive else R.string.tooltip_archive), { onArchive(!archive) })
+        TooltipIconButton(if (anyUnread) R.drawable.ic_mark_chat_read else R.drawable.ic_mark_chat_unread, stringResource(if (anyUnread) R.string.tooltip_mark_read else R.string.tooltip_mark_unread), { onRead(anyUnread) })
+        Box {
+            TooltipIconButton(if (allMuted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, stringResource(if (allMuted) R.string.tooltip_unmute else R.string.tooltip_mute), {
+                if (allMuted) onMute(null) else muting = true
+            })
+            MuteMenu(expanded = muting, onDismiss = { muting = false }, onChoose = { time ->
+                muting = false
+                onMute(time)
+            })
+        }
+        TooltipIconButton(
+            R.drawable.ic_delete,
+            stringResource(R.string.button_delete),
+            onDelete,
+            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        )
+    }
+}
+
+/** How long to mute (SPEC §5.3.1): 1 hour, 8 hours, 1 day, until turned off – the family's menu. */
+@Composable
+fun MuteMenu(expanded: Boolean, onDismiss: () -> Unit, onChoose: (MuteFor) -> Unit) {
+    val times = listOf(MuteFor.HOUR to R.string.label_mute_hour, MuteFor.EIGHT_HOURS to R.string.label_mute_eight_hours, MuteFor.DAY to R.string.label_mute_day, MuteFor.UNTIL_TURNED_OFF to R.string.label_mute_forever)
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+            times.forEachIndexed { index, (time, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = MenuDefaults.itemShape(index, times.size).shape,
+                    onClick = { onChoose(time) },
+                )
+            }
+        }
+    }
+}
 
 /** The unread count (SPEC §5.2.1): `primary`, 20 dp high, "99+" above 99. */
 @Composable
