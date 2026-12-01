@@ -38,7 +38,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -137,17 +137,21 @@ fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation
             }
         }
     }
-        // New conversation (SPEC §5.2, owner: icon only, as the other apps); none without the role (nothing could be sent)
+        // New conversation (SPEC §5.2): a trial of the owner's, 1 Dec 2026, for the whole family – a pill centred at the bottom with its words, as Google's newer apps, over the family's icon-only FAB in the corner; none without the role (nothing could be sent)
         val lift by animateDpAsState(LocalSnackbarLift.current, MaterialTheme.motionScheme.defaultSpatialSpec())
         AnimatedVisibility(
             visible = state is ListState.Ready,
             enter = scaleIn(),
             exit = scaleOut(),
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + lift.coerceAtLeast(0.dp)),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + lift.coerceAtLeast(0.dp)),
         ) {
-            FloatingActionButton(onClick = onNewConversation, containerColor = MaterialTheme.colorScheme.primaryContainer) {
-                Icon(painterResource(R.drawable.ic_chat), contentDescription = stringResource(R.string.content_description_new_conversation))
-            }
+            ExtendedFloatingActionButton(
+                onClick = onNewConversation,
+                icon = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
+                text = { Text(stringResource(R.string.title_new_conversation)) },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            )
         }
     }
 }

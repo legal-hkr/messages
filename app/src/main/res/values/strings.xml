@@ -166,7 +166,6 @@
     <string name="desc_part_counter">Shows next to the Send button how many characters the current SMS part uses and how many parts the message has.</string>
     <string name="label_quick_responses">Quick responses for declined calls</string>
     <string name="title_new_conversation">New conversation</string>
-    <string name="content_description_new_conversation">New conversation</string>
     <string name="content_description_dialpad">Dialpad</string>
     <string name="label_send_to_number">Send to %1$s</string>
     <string name="msg_enter_full_number">Enter the full number</string>

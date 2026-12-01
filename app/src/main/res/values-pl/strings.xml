@@ -167,7 +167,6 @@
     <string name="desc_part_counter">Przy przycisku „Wyślij” pokazuje, ile znaków zajmuje bieżąca część SMS-a i z ilu części składa się wiadomość.</string>
     <string name="label_quick_responses">Szybkie odpowiedzi przy odrzucaniu połączeń</string>
     <string name="title_new_conversation">Nowa rozmowa</string>
-    <string name="content_description_new_conversation">Nowa rozmowa</string>
     <string name="content_description_dialpad">Klawiatura numeryczna</string>
     <string name="label_send_to_number">Wyślij na numer %1$s</string>
     <string name="msg_enter_full_number">Wpisz pełny numer</string>
