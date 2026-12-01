@@ -1,5 +1,6 @@
 package sh.hnet.messages.mms
 
+import sh.hnet.messages.data.Conversations
 import android.app.Activity
 import android.app.PendingIntent
 import android.telephony.SmsManager
@@ -79,6 +80,12 @@ class MmsDownloads(private val app: MessagesApplication) {
     private suspend fun onNotification(ind: NotificationInd, subId: Int, arrived: Long) {
         // A repeat (the same transaction, waiting or downloaded) does nothing: no second download, no second alert
         val row = lock.withLock { writer.insertNotification(ind, subId, arrived) } ?: return
+        // Caught by a blocking rule: not downloaded by itself and nothing notified (owner, 1 Dec 2026: spam costs no data and no stranger's content comes onto the phone); Download in the Blocked folder as a manual download
+        val sender = app.store.participants(row.threadId).singleOrNull()
+        if (sender != null && app.screener.screen(row.threadId, sender, ind.subject?.string.orEmpty())) {
+            respond(row, PduHeaders.STATUS_DEFERRED)
+            return
+        }
         if (shouldDownload(row.subId)) {
             download(row.id, auto = true)
         } else {
@@ -176,12 +183,21 @@ class MmsDownloads(private val app: MessagesApplication) {
                 val sims = Sims.active(app)
                 // The SIM it came to: is its own number known? (unknown, a single address in To and Cc is taken for it)
                 val selfKnown = sims.firstOrNull { it.subId == row.subId }?.number != null || (!SubscriptionManager.isValidSubscriptionId(row.subId) && sims.any { it.number != null })
-                val (_, threadId) = writer.insertRetrieved(conf, row, sims.mapNotNull { it.number }, selfKnown, Region.of(app))
+                // The sender as the notification row had it: its conversation's key, if a rule caught it there
+                val notifiedFrom = app.store.participants(row.threadId)
+                val (messageId, threadId) = writer.insertRetrieved(conf, row, sims.mapNotNull { it.number }, selfKnown, Region.of(app))
                 writer.delete(id)
                 app.meta.delete(key(id))
                 acknowledge(row, conf, auto)
                 // The notification row's own notification gives way to the message's
                 if (row.threadId != threadId) MessageNotifications.cancelConversation(app, row.threadId)
+                if (row.threadId != threadId) {
+                    // Moved to a group (a notification names only the sender, so a rule took it for one-to-one; review): the catch goes with it when nothing else is left there
+                    if (notifiedFrom.isNotEmpty() && !app.store.hasMessages(row.threadId)) app.screener.release(Conversations.key(notifiedFrom))
+                } else {
+                    // Its text known now: the rules' words see it too (a notification has only the subject; review)
+                    notifiedFrom.singleOrNull()?.let { from -> app.screener.screen(threadId, from, app.store.mmsText(messageId)) }
+                }
                 notify(threadId, alert = true)
             }
         } catch (e: Exception) {
@@ -228,6 +244,8 @@ class MmsDownloads(private val app: MessagesApplication) {
         try {
             writer.pendingAll().forEach { row ->
                 try {
+                    // One in the Blocked folder waits for the user's Download (review: a caught conversation's earlier MMS went on downloading)
+                    if (state(row.id) in setOf(MmsState.WAITING_FOR_DATA, MmsState.RETRYING, MmsState.DOWNLOADING) && app.screener.isCaught(row.threadId)) return@forEach
                     when (state(row.id)) {
                         MmsState.WAITING_FOR_DATA, MmsState.RETRYING -> download(row.id, auto = true)
                         MmsState.DOWNLOADING -> if (started[row.id]?.let { now - it >= STALE_MS } != false) download(row.id, auto = true)

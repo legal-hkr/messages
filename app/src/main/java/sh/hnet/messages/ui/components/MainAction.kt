@@ -1,5 +1,20 @@
 package sh.hnet.messages.ui.components
 
+import sh.hnet.messages.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.FloatingActionButtonMenuItem
+import androidx.compose.material3.FloatingActionButtonMenu
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.Crossfade
+import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -39,3 +54,52 @@ fun MainActionButton(@DrawableRes icon: Int, text: String, onClick: () -> Unit, 
         modifier = modifier,
     )
 }
+
+/** One choice of a [MainActionMenu]. */
+class MainActionItem(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val onClick: () -> Unit)
+
+/**
+ * A screen's main action that offers a choice (Dialer's, kept in step: the owner, 1 Dec 2026 – the pill unfolds into its choices): the [MainActionButton] pill as the button of M3's FAB menu, its icon turning into Close while open, the choices centred above it. Back or a choice closes it.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun MainActionMenu(@DrawableRes icon: Int, text: String, items: List<MainActionItem>, modifier: Modifier = Modifier) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    BackHandler(expanded) { expanded = false }
+    FloatingActionButtonMenu(
+        expanded = expanded,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        // M3's menu keeps 16 dp of its own under the button on top of mainActionPlace's 16 dp: moved down by it, the pill stands where MainActionButton does
+        modifier = modifier.offset(y = 16.dp),
+        button = {
+            ExtendedFloatingActionButton(
+                onClick = { expanded = !expanded },
+                icon = {
+                    Crossfade(expanded, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()) { open ->
+                        Icon(painterResource(if (open) R.drawable.ic_close else icon), contentDescription = if (open) stringResource(R.string.button_close) else null)
+                    }
+                },
+                text = { Text(text) },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            )
+        },
+    ) {
+        items.forEach { item ->
+            FloatingActionButtonMenuItem(
+                onClick = {
+                    expanded = false
+                    item.onClick()
+                },
+                icon = { Icon(painterResource(item.icon), contentDescription = null) },
+                text = { Text(stringResource(item.label)) },
+            )
+        }
+    }
+}
+
+/**
+ * Scrolling for a long group of an Expressive menu (Dialer's and Contacts' `menuScroll`, kept in step: the countries of a country rule), given as that `DropdownMenuGroup`'s `modifier`: a long group's rows past about 8192 px took no taps when the whole menu scrolled (the family's long-menu note).
+ */
+@Composable
+fun Modifier.menuScroll(): Modifier = verticalScroll(rememberScrollState())

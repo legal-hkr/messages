@@ -621,6 +621,12 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
         return FlagsUndo.change(app, listOf(Conversations.key(addresses))) { _, flags -> if (on) flags.copy(archivedAt = latest, pinned = false) else flags.copy(archivedAt = null) }
     }
 
+    /** "Not spam" (SPEC §5.11): out of the Blocked folder to the list, the rules never applying to it again. Returns its Undo. */
+    fun notSpam(): () -> Unit {
+        val addresses = state.value.addresses.takeIf { it.isNotEmpty() } ?: return {}
+        return FlagsUndo.change(app, listOf(Conversations.key(addresses))) { _, flags -> flags.copy(caughtBy = null, caughtAt = null, notSpam = true) }
+    }
+
     /** Muted for [time], or unmuted (null); a mute takes the conversation's notification away. */
     fun mute(time: MuteFor?) {
         val addresses = state.value.addresses.takeIf { it.isNotEmpty() } ?: return

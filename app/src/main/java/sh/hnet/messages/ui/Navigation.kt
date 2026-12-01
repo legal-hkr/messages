@@ -11,6 +11,9 @@ sealed interface Screen : NavKey {
 
     /** The archived conversations (SPEC §5.10). */
     @Serializable data object Archive : Screen
+
+    /** The Blocked folder (SPEC §5.11). */
+    @Serializable data object Blocked : Screen
     /** A conversation; [at]: the message to open it at (a search result), which pulses once; [session] tells a second opening at the same message from the first (review: the same key kept its old state and didn't jump). */
     @Serializable data class Conversation(val threadId: Long, val at: String? = null, val session: Long = 0, val details: Boolean = false) : Screen
 
@@ -26,6 +29,8 @@ sealed interface Screen : NavKey {
     @Serializable data object SettingsAppearance : Screen
     @Serializable data object SettingsBlocking : Screen
     @Serializable data object SettingsBlockedNumbers : Screen
+    @Serializable data object SettingsBlockingPrefixes : Screen
+    @Serializable data object SettingsBlockingWords : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen
     @Serializable data object SettingsLanguage : Screen

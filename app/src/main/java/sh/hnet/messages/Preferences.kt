@@ -1,5 +1,7 @@
 package sh.hnet.messages
 
+import sh.hnet.messages.model.BlockingRules
+import sh.hnet.messages.model.NumberRule
 import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -75,6 +77,54 @@ class Preferences(private val context: Context) {
         )
     }.distinctUntilChanged()
 
+    /** The blocking rules (SPEC §5.11), all off by default; removing old caught messages on. */
+    val blocking: Flow<BlockingRules> = context.settings.data.catch { emit(emptyPreferences()) }.map {
+        BlockingRules(it[BLOCK_UNKNOWN] ?: false, it[BLOCK_NAMES] ?: false, it[BLOCK_SHORT_CODES] ?: false, BlockingRules.decodeNumbers(it[BLOCK_NUMBERS]), BlockingRules.decodeWords(it[BLOCK_WORDS]), it[BLOCK_REMOVE_OLD] ?: true)
+    }
+
+    suspend fun setBlockUnknown(on: Boolean) = context.settings.edit { it[BLOCK_UNKNOWN] = on }
+
+    suspend fun setBlockNames(on: Boolean) = context.settings.edit { it[BLOCK_NAMES] = on }
+
+    suspend fun setBlockShortCodes(on: Boolean) = context.settings.edit { it[BLOCK_SHORT_CODES] = on }
+
+    suspend fun setBlockRemoveOld(on: Boolean) = context.settings.edit { it[BLOCK_REMOVE_OLD] = on }
+
+    /** [rule] added at the end, or at [at] (an Undo putting it back); the same prefix or country isn't added twice. */
+    suspend fun putNumberRule(rule: NumberRule, at: Int? = null) = context.settings.edit {
+        val list = BlockingRules.decodeNumbers(it[BLOCK_NUMBERS]).filterNot { r -> r == rule }.toMutableList()
+        if (at != null) list.add(at.coerceIn(0, list.size), rule) else list += rule
+        it[BLOCK_NUMBERS] = BlockingRules.encodeNumbers(list)
+    }
+
+    /** Takes [rule] off; returns where it was (for Undo), null when it wasn't there. */
+    suspend fun removeNumberRule(rule: NumberRule): Int? {
+        var at: Int? = null
+        context.settings.edit {
+            val list = BlockingRules.decodeNumbers(it[BLOCK_NUMBERS])
+            at = list.indexOf(rule).takeIf { i -> i >= 0 }
+            it[BLOCK_NUMBERS] = BlockingRules.encodeNumbers(list - rule)
+        }
+        return at
+    }
+
+    /** [word] added at the end, or at [at]; the same word (letter case aside) isn't added twice. */
+    suspend fun putWord(word: String, at: Int? = null) = context.settings.edit {
+        val list = BlockingRules.decodeWords(it[BLOCK_WORDS]).filterNot { w -> w.equals(word, ignoreCase = true) }.toMutableList()
+        if (at != null) list.add(at.coerceIn(0, list.size), word) else list += word
+        it[BLOCK_WORDS] = BlockingRules.encodeWords(list)
+    }
+
+    suspend fun removeWord(word: String): Int? {
+        var at: Int? = null
+        context.settings.edit {
+            val list = BlockingRules.decodeWords(it[BLOCK_WORDS])
+            at = list.indexOf(word).takeIf { i -> i >= 0 }
+            it[BLOCK_WORDS] = BlockingRules.encodeWords(list - word)
+        }
+        return at
+    }
+
     suspend fun setMmsAutoDownload(on: Boolean) = context.settings.edit { it[MMS_AUTO] = on }
 
     suspend fun setMmsInRoaming(on: Boolean) = context.settings.edit { it[MMS_ROAMING] = on }
@@ -128,6 +178,12 @@ class Preferences(private val context: Context) {
         val MMS_ROAMING = booleanPreferencesKey("mms_in_roaming")
         val MMS_PICTURE_SIZE = stringPreferencesKey("mms_picture_size")
         val MMS_VOICE_QUALITY = stringPreferencesKey("mms_voice_quality")
+        val BLOCK_UNKNOWN = booleanPreferencesKey("block_unknown")
+        val BLOCK_NAMES = booleanPreferencesKey("block_names")
+        val BLOCK_SHORT_CODES = booleanPreferencesKey("block_short_codes")
+        val BLOCK_NUMBERS = stringPreferencesKey("block_numbers")
+        val BLOCK_WORDS = stringPreferencesKey("block_words")
+        val BLOCK_REMOVE_OLD = booleanPreferencesKey("block_remove_old")
         val DEFAULT_SIM_ID = intPreferencesKey("default_sim_id")
         val DEFAULT_SIM_SLOT = intPreferencesKey("default_sim_slot")
         val DEFAULT_SIM_NAME = stringPreferencesKey("default_sim_name")

@@ -1,5 +1,6 @@
 package sh.hnet.messages.ui.list
 
+import sh.hnet.messages.model.RuleReason
 import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -54,7 +55,7 @@ import sh.hnet.messages.phone.Access
  * @param pinned Pinned (SPEC §5.2.2): in the group at the top
  * @param muted Muted now (SPEC §5.10): the icon after its name
  */
-data class ConversationRow(val conversation: Conversation, val people: Map<String, Person>, val snippet: Snippet, val member: String?, val sim: String? = null, val pinned: Boolean = false, val muted: Boolean = false) {
+data class ConversationRow(val conversation: Conversation, val people: Map<String, Person>, val snippet: Snippet, val member: String?, val sim: String? = null, val pinned: Boolean = false, val muted: Boolean = false, val rule: RuleReason? = null) {
     /** Its key for the app's flags: the address set. */
     val key: String get() = Conversations.key(conversation.addresses)
 }
@@ -68,12 +69,25 @@ sealed interface ListState {
     data class Ready(val rows: List<ConversationRow>) : ListState
 }
 
+/** Which list a page shows: the conversations, Archive (SPEC §5.10) or the Blocked folder (§5.11). */
+enum class ListFolder { HOME, ARCHIVE, BLOCKED }
+
 /**
- * The conversation list: read from the provider when someone looks, again after every change of the messages or the contacts (debounced 300 ms), and when access may have changed (back on screen). With [archive], the Archive page's list (SPEC §5.10): the archived conversations only; else every other one, the pinned first. Conversations being deleted (Undo still waiting) are left out.
+ * The conversation list: read from the provider when someone looks, again after every change of the messages or the contacts (debounced 300 ms), and when access may have changed (back on screen). By [folder]: the conversations (the pinned first), Archive's archived ones (SPEC §5.10), or the Blocked folder's caught ones (§5.11) – a caught conversation is only there. Conversations being deleted (Undo still waiting) are left out.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class ConversationListViewModel(application: Application, private val archive: Boolean = false) : AndroidViewModel(application) {
+class ConversationListViewModel(application: Application, private val folder: ListFolder = ListFolder.HOME) : AndroidViewModel(application) {
     private val app = application as MessagesApplication
+    private val archive = folder == ListFolder.ARCHIVE
+
+    /** Settings › Blocking's Remove after 30 days, for the folder's note. */
+    val removeOld = app.preferences.blocking.map { it.removeOld }.distinctUntilChanged()
+
+    /** Whether the app menu offers the Blocked folder: a rule is on, or something was caught. */
+    val showBlocked: StateFlow<Boolean> = app.preferences.blocking.map { it.active }
+        .combine(app.database.flags().observeAll().catch { emit(emptyList()) }) { active, flags -> active || flags.any { it.caught } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Bumped when the screen comes back: the role may have been given or taken meanwhile. */
     private val access = MutableStateFlow(0)
@@ -141,16 +155,28 @@ class ConversationListViewModel(application: Application, private val archive: B
         if (read !is ListState.Ready) return read
         val now = System.currentTimeMillis()
         val stale = ArrayList<String>()
+        val exempt = ArrayList<String>()
         val rows = read.rows.mapNotNull { row ->
             if (DeleteQueue.thread(row.conversation.threadId) in hidden) return@mapNotNull null
             // A thread without readable addresses has no flags (they would be shared by every such thread; review)
             val kept = flags[row.key]?.takeIf { row.key.isNotEmpty() }
             // Brought back by a newer message: its old archive time goes, or deleting that message would archive it again (review)
             if (kept?.archivedAt != null && !kept.archived(row.conversation.latest.date)) stale += row.key
+            // The Blocked folder holds the caught ones; the list and Archive everything else (SPEC §5.11)
+            // Caught, but a contact now or written to since (Add to contacts from the folder, a reply): back on the list (review)
+            val freed = kept?.caught == true && (row.people.isNotEmpty() || row.conversation.latest.own)
+            if (freed) exempt += row.key
+            val caught = kept?.caught == true && !freed
+            if (folder == ListFolder.BLOCKED) {
+                if (!caught) return@mapNotNull null
+                return@mapNotNull row.copy(muted = kept.muted(now), rule = kept.caughtBy?.let(RuleReason::decode))
+            }
+            if (caught) return@mapNotNull null
             if (kept?.archived(row.conversation.latest.date) == true != archive) return@mapNotNull null
-            row.copy(pinned = !archive && kept?.pinned == true, muted = kept?.muted(now) == true)
+            row.copy(pinned = folder == ListFolder.HOME && kept?.pinned == true, muted = kept?.muted(now) == true)
         }
         if (stale.isNotEmpty()) app.appScope.launch(Dispatchers.IO) { stale.forEach { key -> runCatching { app.database.flags().update(key) { it.copy(archivedAt = null) } } } }
+        if (exempt.isNotEmpty()) app.appScope.launch(Dispatchers.IO) { exempt.forEach { key -> runCatching { app.screener.release(key) } } }
         return ListState.Ready(rows.filter { it.pinned } + rows.filter { !it.pinned })
     }
 
@@ -181,6 +207,9 @@ class ConversationListViewModel(application: Application, private val archive: B
         val row = rows.first { it.key == key }
         if (on) flags.copy(archivedAt = row.conversation.latest.date, pinned = false) else flags.copy(archivedAt = null)
     }
+
+    /** "Not spam" (SPEC §5.11; owner, 1 Dec 2026: one step): [rows] leave the Blocked folder for the list and the rules never apply to them again. Returns its Undo. */
+    fun notSpam(rows: List<ConversationRow>): () -> Unit = FlagsUndo.change(app, rows.map { it.key }) { _, flags -> flags.copy(caughtBy = null, caughtAt = null, notSpam = true) }
 
     /** Mutes [rows] for [time] (SPEC §5.10), or unmutes them (null); their notifications go. */
     fun mute(rows: List<ConversationRow>, time: MuteFor?) {

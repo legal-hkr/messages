@@ -70,9 +70,12 @@ import sh.hnet.messages.ui.conversation.ConversationScreen
 import sh.hnet.messages.ui.conversation.ConversationViewModel
 import sh.hnet.messages.ui.blocking.BlockedNumbersScreen
 import sh.hnet.messages.ui.blocking.BlockingScreen
+import sh.hnet.messages.ui.blocking.PrefixesScreen
+import sh.hnet.messages.ui.blocking.WordsScreen
 import sh.hnet.messages.ui.conversation.DetailsScreen
 import sh.hnet.messages.ui.conversation.MediaScreen
 import sh.hnet.messages.ui.list.ArchiveScreen
+import sh.hnet.messages.ui.list.BlockedScreen
 import sh.hnet.messages.ui.search.SearchScreen
 import sh.hnet.messages.ui.list.ConversationListScreen
 import sh.hnet.messages.ui.newconversation.NewConversationScreen
@@ -263,6 +266,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onNewConversation = { stack.add(Screen.NewConversation) },
                             onOpenSettings = { stack.add(Screen.Settings) },
                             onOpenArchive = { stack.add(Screen.Archive) },
+                            onOpenBlocked = { stack.add(Screen.Blocked) },
                             onDelete = deleteWithUndo,
                             onUndoable = showUndoable,
                             onOpenAt = openAt,
@@ -277,6 +281,10 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.Archive> {
                         // A conversation opened from Archive comes back to it
                         ArchiveScreen(onBack = back, onOpenConversation = { stack.add(Screen.Conversation(it)) }, onDelete = deleteWithUndo, onUndoable = showUndoable)
+                    }
+                    entry<Screen.Blocked> {
+                        // A conversation opened from the folder comes back to it
+                        BlockedScreen(onBack = back, onOpenConversation = { stack.add(Screen.Conversation(it)) }, onDelete = deleteWithUndo, onUndoable = showUndoable)
                     }
                     entry<Screen.NewConversation> {
                         val model = viewModel { NewConversationViewModel(app, createSavedStateHandle()) }
@@ -324,7 +332,9 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.SettingsSending> { SendingScreen(onBack = back) }
                     entry<Screen.SettingsMms> { MmsScreen(onBack = back) }
                     entry<Screen.SettingsAppearance> { AppearanceScreen(onBack = back) }
-                    entry<Screen.SettingsBlocking> { BlockingScreen(onBack = back, onOpenList = { stack.add(Screen.SettingsBlockedNumbers) }) }
+                    entry<Screen.SettingsBlocking> { BlockingScreen(onBack = back, onOpenList = { stack.add(Screen.SettingsBlockedNumbers) }, onOpenPrefixes = { stack.add(Screen.SettingsBlockingPrefixes) }, onOpenWords = { stack.add(Screen.SettingsBlockingWords) }) }
+                    entry<Screen.SettingsBlockingPrefixes> { PrefixesScreen(onBack = back) }
+                    entry<Screen.SettingsBlockingWords> { WordsScreen(onBack = back) }
                     entry<Screen.SettingsBlockedNumbers> { BlockedNumbersScreen(onBack = back) }
                     entry<Screen.SettingsAbout> {
                         AboutScreen(

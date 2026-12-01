@@ -77,10 +77,10 @@ import sh.hnet.messages.ui.welcome.rememberAccess
 import sh.hnet.messages.ui.welcome.rememberRoleAsk
 
 /**
- * Settings › Blocking (SPEC §5.11, board 12): the row to the system's blocked numbers with their count, as Dialer's ("Numbers: 5", the list shared with it said under the row); the rules join in the next part. Without the role only the card asking for it.
+ * Settings › Blocking (SPEC §5.11, board 12): the row to the system's blocked numbers with their count, as Dialer's ("Numbers: 5", the list shared with it said under the row); then the app's own rules ([RulesSection]). Without the role only the card asking for it.
  */
 @Composable
-fun BlockingScreen(onBack: () -> Unit, onOpenList: () -> Unit) {
+fun BlockingScreen(onBack: () -> Unit, onOpenList: () -> Unit, onOpenPrefixes: () -> Unit, onOpenWords: () -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
     val access = rememberAccess()
     val askRole = rememberRoleAsk(access)
@@ -100,6 +100,7 @@ fun BlockingScreen(onBack: () -> Unit, onOpenList: () -> Unit) {
                 }
             }
             SettingsNote(stringResource(R.string.msg_blocked_list_shared))
+            RulesSection(access, onOpenPrefixes, onOpenWords)
         }
     }
 }

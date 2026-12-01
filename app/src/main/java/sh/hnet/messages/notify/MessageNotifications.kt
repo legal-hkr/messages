@@ -96,9 +96,9 @@ object MessageNotifications {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** A muted conversation (SPEC §5.10): its messages come and count, but nothing is notified. False when it can't be told. */
+    /** A muted conversation (SPEC §5.10), or one in the Blocked folder (§5.11): its messages come, but nothing is notified. False when it can't be told. */
     suspend fun muted(app: MessagesApplication, threadId: Long): Boolean = runCatching {
-        app.database.flags().get(Conversations.key(app.store.participants(threadId)))?.muted() == true
+        app.database.flags().get(Conversations.key(app.store.participants(threadId)))?.let { it.muted() || it.caught } == true
     }.getOrDefault(false)
 
     /**

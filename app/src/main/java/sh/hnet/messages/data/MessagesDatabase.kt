@@ -152,13 +152,27 @@ interface ConversationSimDao {
  * How a conversation is kept (SPEC §5.10): pinned, archived, muted – by its address set ([Conversations.key]), as its SIM, so it outlives its thread. [archivedAt]: archived as of then, so a message after it brings the conversation back to the list (SPEC §5.10) without anyone watching for it; [mutedUntil]: no notifications until then ([ConversationFlags.FOREVER]: until turned off). A row with nothing set is removed.
  */
 @Entity(tableName = "conversation_flags")
-data class ConversationFlags(@PrimaryKey val addresses: String, val pinned: Boolean = false, val archivedAt: Long? = null, val mutedUntil: Long? = null) {
+data class ConversationFlags(
+    @PrimaryKey val addresses: String,
+    val pinned: Boolean = false,
+    val archivedAt: Long? = null,
+    val mutedUntil: Long? = null,
+    /** The rule that put it in the Blocked folder (`RuleReason.encode`), null when it isn't there (SPEC §5.11). */
+    val caughtBy: String? = null,
+    /** When it was caught. */
+    val caughtAt: Long? = null,
+    /** "Not spam": the rules never apply to it again (owner, 1 Dec 2026). */
+    @ColumnInfo(defaultValue = "0") val notSpam: Boolean = false,
+) {
+    /** In the Blocked folder. */
+    val caught: Boolean get() = caughtBy != null
+
     /** Archived, for a conversation whose newest message is from [latest]. */
     fun archived(latest: Long): Boolean = archivedAt != null && latest <= archivedAt
 
     fun muted(now: Long = System.currentTimeMillis()): Boolean = mutedUntil != null && now < mutedUntil
 
-    val empty: Boolean get() = !pinned && archivedAt == null && mutedUntil == null
+    val empty: Boolean get() = !pinned && archivedAt == null && mutedUntil == null && caughtBy == null && !notSpam
 
     companion object {
         /** Muted until turned off. */
@@ -194,8 +208,8 @@ interface ConversationFlagsDao {
     }
 }
 
-/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments, 4 the conversations' pins, archive and mute. */
-@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class, ConversationFlags::class], version = 4, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)])
+/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments, 4 the conversations' pins, archive and mute, 5 the Blocked folder (the rule that caught a conversation, Not spam). */
+@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class, ConversationFlags::class], version = 5, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)])
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun drafts(): DraftDao
 

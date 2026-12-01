@@ -140,6 +140,12 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- The Blocked folder's daily removal of old caught messages -->
+        <service
+            android:name=".blocking.BlockedCleanupJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Reply and Mark as read from a conversation's notification (the app's own explicit intents) -->
         <receiver
             android:name=".notify.NotificationActions"

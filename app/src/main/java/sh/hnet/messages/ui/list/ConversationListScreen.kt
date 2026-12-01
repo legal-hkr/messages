@@ -2,6 +2,10 @@
 
 package sh.hnet.messages.ui.list
 
+import androidx.compose.ui.platform.LocalConfiguration
+import sh.hnet.messages.model.PhoneNumbers
+import sh.hnet.messages.model.RulePrefixes
+import sh.hnet.messages.model.RuleReason
 import sh.hnet.messages.phone.Access
 import sh.hnet.messages.ui.blocking.BlockTargets
 import sh.hnet.messages.ui.blocking.rememberBlockTargets
@@ -135,34 +139,47 @@ import sh.hnet.messages.ui.welcome.rememberAccess
  * The conversation list, the app's home (SPEC §5.2, boards 01–02): the access cards, then the pinned conversations as a group at the top, then every other one newest first – archived ones aside, on the Archive page. A long press selects (SPEC §5.2.4, as Contacts' list): the selection's bar and floating toolbar – Pin, Archive, Mark read or unread, Mute, Delete. Until search (3a-3) the top bar is the app's name with the app menu.
  */
 @Composable
-fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit, onOpenAt: (Long, String) -> Unit) {
+fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onOpenBlocked: () -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit, onOpenAt: (Long, String) -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
     // Made by hand: the default factory finds no one-argument constructor (review: the list crashed on start)
     val model: ConversationListViewModel = viewModel { ConversationListViewModel(app) }
-    ListPage(model, archive = false, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = onOpenAt)
+    ListPage(model, ListFolder.HOME, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onOpenBlocked = onOpenBlocked, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = onOpenAt)
 }
 
 /** The Archive page (SPEC §5.10): the archived conversations, with the same rows, selection (Unarchive in Archive's place) and deletes. */
 @Composable
 fun ArchiveScreen(onBack: () -> Unit, onOpenConversation: (Long) -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
-    val model: ConversationListViewModel = viewModel(key = "archive") { ConversationListViewModel(app, archive = true) }
-    ListPage(model, archive = true, onBack = onBack, onOpenConversation = onOpenConversation, onNewConversation = {}, onOpenSettings = {}, onOpenArchive = {}, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = { _, _ -> })
+    val model: ConversationListViewModel = viewModel(key = "archive") { ConversationListViewModel(app, ListFolder.ARCHIVE) }
+    ListPage(model, ListFolder.ARCHIVE, onBack = onBack, onOpenConversation = onOpenConversation, onNewConversation = {}, onOpenSettings = {}, onOpenArchive = {}, onOpenBlocked = {}, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = { _, _ -> })
+}
+
+/**
+ * The Blocked folder (SPEC §5.11): the conversations the rules caught, each with the rule under its name; opened, it comes back here. The selection's Not spam moves them to the list, Delete deletes them; Empty folder in the menu (asked first). Above the rows what the folder is, and that old messages go when that is on.
+ */
+@Composable
+fun BlockedScreen(onBack: () -> Unit, onOpenConversation: (Long) -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
+    val app = LocalContext.current.applicationContext as MessagesApplication
+    val model: ConversationListViewModel = viewModel(key = "blocked") { ConversationListViewModel(app, ListFolder.BLOCKED) }
+    ListPage(model, ListFolder.BLOCKED, onBack = onBack, onOpenConversation = onOpenConversation, onNewConversation = {}, onOpenSettings = {}, onOpenArchive = {}, onOpenBlocked = {}, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = { _, _ -> })
 }
 
 @Composable
 private fun ListPage(
     model: ConversationListViewModel,
-    archive: Boolean,
+    folder: ListFolder,
     onBack: () -> Unit,
     onOpenConversation: (Long) -> Unit,
     onNewConversation: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenArchive: () -> Unit,
+    onOpenBlocked: () -> Unit,
     onDelete: (Set<String>, String) -> Unit,
     onUndoable: (String, () -> Unit) -> Unit,
     onOpenAt: (Long, String) -> Unit,
 ) {
+    val archive = folder == ListFolder.ARCHIVE
+    val blocked = folder == ListFolder.BLOCKED
     val state by model.state.collectAsStateWithLifecycle()
     // Search (SPEC §5.9, the family's: the magnifier in the top bar turns it into the field, the results in the list's place)
     val app = LocalContext.current.applicationContext as MessagesApplication
@@ -202,6 +219,8 @@ private fun ListPage(
         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
     }
     var askDelete by remember { mutableStateOf<List<ConversationRow>?>(null) }
+    var askEmpty by rememberSaveable { mutableStateOf(false) }
+    val movedSaid = stringResource(R.string.msg_moved_to_conversations)
     val pinLimit = stringResource(R.string.msg_pin_limit, Organizing.MAX_PINNED)
     val nothingToMark = stringResource(R.string.msg_nothing_to_mark_unread)
     val archivedSaid = stringResource(R.string.msg_archived)
@@ -229,9 +248,13 @@ private fun ListPage(
             selecting -> SelectionBar(selected.size, selected.size == rows.size, onClose = { selectedIds = emptyList() }, onSelectAll = {
                 selectedIds = if (selected.size == rows.size) emptyList() else rows.map { it.conversation.threadId }
             })
-            archive -> TopAppBar(
+            archive || blocked -> TopAppBar(
                 navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack) },
-                title = { Text(stringResource(R.string.title_archive), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
+                title = { Text(stringResource(if (blocked) R.string.title_blocked_folder else R.string.title_archive), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
+                actions = {
+                    // Empty folder (SPEC §5.11), in error, asked first
+                    if (blocked && rows.isNotEmpty()) EmptyFolderMenu(onEmpty = { askEmpty = true })
+                },
                 scrollBehavior = scroll,
             )
             else -> TopAppBar(
@@ -244,7 +267,7 @@ private fun ListPage(
                             searching = true
                         })
                     }
-                    AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenSettings = onOpenSettings, onUndoable = onUndoable)
+                    AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenBlocked = onOpenBlocked, onOpenSettings = onOpenSettings, onUndoable = onUndoable)
                 },
                 scrollBehavior = scroll,
             )
@@ -269,7 +292,9 @@ private fun ListPage(
                 val pinned = current.rows.filter { it.pinned }
                 val others = current.rows.filter { !it.pinned }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    if (!archive) {
+                    // What the folder is (SPEC §5.11), and that old messages go when that is on
+                    if (blocked) item(key = "note", contentType = "note") { BlockedNote(model) }
+                    if (folder == ListFolder.HOME) {
                         item(key = "cards", contentType = "cards") { AccessCards(access, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                         // What keeps the phone from sending, one card at a time (SPEC §5.18)
                         item(key = "phone", contentType = "cards") { PhoneCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -278,6 +303,8 @@ private fun ListPage(
                         item(key = "empty", contentType = "empty") {
                             if (archive) {
                                 EmptyState(R.drawable.ic_archive, stringResource(R.string.msg_archive_empty), Modifier.heightIn(min = 480.dp))
+                            } else if (blocked) {
+                                EmptyState(R.drawable.ic_block, stringResource(R.string.msg_blocked_folder_empty), Modifier.heightIn(min = 480.dp))
                             } else {
                                 EmptyState(R.drawable.ic_chat, stringResource(R.string.msg_empty_conversations), Modifier.heightIn(min = 480.dp))
                             }
@@ -287,7 +314,7 @@ private fun ListPage(
                     if (pinned.isNotEmpty()) item(key = "header-pinned", contentType = "header") { SectionHeader(stringResource(R.string.title_pinned)) }
                     // The pinned ones as plain rows under their header, a pin before the name (owner, 1 Dec 2026: with the headers the segmented group of SPEC §5.2.2 told nothing more)
                     items(pinned, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, onSwipe = swiped, modifier = Modifier.animateItem()) {
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null && !blocked, onSwipe = swiped, modifier = Modifier.animateItem()) {
                             ConversationRowItem(
                                 row,
                                 selected = row.conversation.threadId in selectedIds,
@@ -298,7 +325,7 @@ private fun ListPage(
                     }
                     if (pinned.isNotEmpty() && others.isNotEmpty()) item(key = "header-recent", contentType = "header") { SectionHeader(stringResource(R.string.title_recent)) }
                     items(others, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, onSwipe = swiped, modifier = Modifier.animateItem()) {
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null && !blocked, onSwipe = swiped, modifier = Modifier.animateItem()) {
                             ConversationRowItem(
                                 row,
                                 selected = row.conversation.threadId in selectedIds,
@@ -319,6 +346,13 @@ private fun ListPage(
             ListSelectionToolbar(
                 selected,
                 archive = archive,
+                blocked = blocked,
+                onNotSpam = {
+                    val chosen = selected
+                    val undo = model.notSpam(chosen)
+                    selectedIds = emptyList()
+                    onUndoable(movedSaid, undo)
+                },
                 onPin = { on ->
                     // A sixth asks to unpin one (SPEC §5.2.2)
                     if (!model.pin(selected, on)) scope.launch { snackbars.showSnackbar(pinLimit, duration = SnackbarDuration.Short) }
@@ -354,7 +388,7 @@ private fun ListPage(
                 },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 40.dp + lift.coerceAtLeast(0.dp)),
             )
-        } else if (!archive && !searching) {
+        } else if (folder == ListFolder.HOME && !searching) {
             // New conversation (SPEC §5.2; the family's decision 9): a pill centred at the bottom with its words; none without the role (nothing could be sent)
             AnimatedVisibility(
                 visible = state is ListState.Ready,
@@ -371,6 +405,21 @@ private fun ListPage(
                 )
             }
         }
+    }
+    // Empty folder (SPEC §5.11): every caught conversation, as a delete of several (Undo in the shell)
+    if (askEmpty) {
+        ConfirmDestructiveDialog(
+            icon = R.drawable.ic_delete,
+            title = stringResource(R.string.title_empty_blocked_folder),
+            text = AnnotatedString(stringResource(R.string.msg_delete_messages)),
+            confirmLabel = stringResource(R.string.button_empty_folder),
+            onConfirm = {
+                askEmpty = false
+                selectedIds = emptyList()
+                if (rows.isNotEmpty()) delete(rows)
+            },
+            onDismiss = { askEmpty = false },
+        )
     }
     askDelete?.let { chosen ->
         ConfirmDestructiveDialog(
@@ -399,14 +448,16 @@ private fun Loading() {
     if (show) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ContainedLoadingIndicator() }
 }
 
-/** The app menu (SPEC §3.1): Archive; Mark all as read while something is unread (SPEC §5.2.5, with Undo); Settings. Scheduled and Blocked join with their stages. */
+/** The app menu (SPEC §3.1): Archive and Blocked; Mark all as read while something is unread (SPEC §5.2.5, with Undo); Settings. Scheduled and Blocked join with their stages. */
 @Composable
-private fun AppMenu(model: ConversationListViewModel, unread: Boolean, onOpenArchive: () -> Unit, onOpenSettings: () -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
+private fun AppMenu(model: ConversationListViewModel, unread: Boolean, onOpenArchive: () -> Unit, onOpenBlocked: () -> Unit, onOpenSettings: () -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val showBlocked by model.showBlocked.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val markedRead = stringResource(R.string.msg_marked_read)
     val groups = buildList {
-        add(listOf(Triple(R.drawable.ic_archive, R.string.title_archive, onOpenArchive)))
+        // Blocked beside Archive, once a rule is on or something was caught (SPEC §5.11)
+        add(listOfNotNull(Triple(R.drawable.ic_archive, R.string.title_archive, onOpenArchive), if (showBlocked) Triple(R.drawable.ic_block, R.string.title_blocked_folder, onOpenBlocked) else null))
         if (unread) {
             add(listOf(Triple(R.drawable.ic_mark_chat_read, R.string.menu_mark_all_read) {
                 scope.launch {
@@ -608,6 +659,8 @@ private fun SelectedMark(size: Dp) {
 private fun ListSelectionToolbar(
     selected: List<ConversationRow>,
     archive: Boolean,
+    blocked: Boolean,
+    onNotSpam: () -> Unit,
     onPin: (Boolean) -> Unit,
     onArchive: (Boolean) -> Unit,
     onRead: (Boolean) -> Unit,
@@ -633,12 +686,14 @@ private fun ListSelectionToolbar(
         expandedShadowElevation = 3.dp,
         modifier = modifier,
     ) {
-        if (!archive) {
+        // In the Blocked folder: Not spam, read or unread, Block, Delete – no pin, archive or mute for what isn't on the list
+        if (blocked) TooltipIconButton(R.drawable.ic_move_to_inbox, stringResource(R.string.button_not_spam), onNotSpam)
+        if (!archive && !blocked) {
             TooltipIconButton(if (allPinned) R.drawable.ic_keep_off else R.drawable.ic_push_pin, stringResource(if (allPinned) R.string.tooltip_unpin else R.string.tooltip_pin), { onPin(!allPinned) })
         }
-        TooltipIconButton(if (archive) R.drawable.ic_unarchive else R.drawable.ic_archive, stringResource(if (archive) R.string.tooltip_unarchive else R.string.tooltip_archive), { onArchive(!archive) })
+        if (!blocked) TooltipIconButton(if (archive) R.drawable.ic_unarchive else R.drawable.ic_archive, stringResource(if (archive) R.string.tooltip_unarchive else R.string.tooltip_archive), { onArchive(!archive) })
         TooltipIconButton(if (anyUnread) R.drawable.ic_mark_chat_read else R.drawable.ic_mark_chat_unread, stringResource(if (anyUnread) R.string.tooltip_mark_read else R.string.tooltip_mark_unread), { onRead(anyUnread) })
-        Box {
+        if (!blocked) Box {
             TooltipIconButton(if (allMuted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, stringResource(if (allMuted) R.string.tooltip_unmute else R.string.tooltip_mute), {
                 if (allMuted) onMute(null) else muting = true
             })
@@ -695,6 +750,11 @@ private fun SnippetLine(row: ConversationRow, unread: Boolean) {
     val colors = MaterialTheme.colorScheme
     val color = if (unread) colors.onSurface else colors.onSurfaceVariant
     val weight = if (unread) FontWeight.Medium else null
+    // In the Blocked folder the rule that caught it (SPEC §5.11: "Rule: prefix +44")
+    row.rule?.let { rule ->
+        SnippetText(stringResource(R.string.label_rule_line, ruleName(rule)), color, weight)
+        return
+    }
     when (val snippet = row.snippet) {
         Snippet.Sending -> SnippetText(stringResource(R.string.label_sending), color, weight)
         Snippet.Failed -> SnippetText(stringResource(R.string.label_not_sent), colors.error, FontWeight.Medium, R.drawable.ic_error)
@@ -783,5 +843,53 @@ private fun openAirplaneSettings(context: Context) {
         } catch (_: ActivityNotFoundException) {
             // Not on this phone: the next one
         }
+    }
+}
+
+/** The Blocked folder's menu (SPEC §5.11): Empty folder, in the error color. */
+@Composable
+private fun EmptyFolderMenu(onEmpty: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.content_description_more), { open = true })
+        DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.button_empty_folder), maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp)) },
+                    shape = MenuDefaults.itemShape(0, 1).shape,
+                    onClick = {
+                        open = false
+                        onEmpty()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** What the Blocked folder is (SPEC §5.11), and that messages older than 30 days go when that is on. */
+@Composable
+private fun BlockedNote(model: ConversationListViewModel) {
+    val removeOld by model.removeOld.collectAsStateWithLifecycle(true)
+    Text(
+        stringResource(if (removeOld) R.string.msg_blocked_folder_note_removed else R.string.msg_blocked_folder_note),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+/** The rule that caught a conversation, as the Blocked folder's rows and the conversation's card say it: "unknown senders", "prefix +44", "word „win”". */
+@Composable
+fun ruleName(rule: RuleReason): String {
+    val locale = LocalConfiguration.current.locales[0]
+    return when (rule) {
+        RuleReason.Unknown -> stringResource(R.string.label_rule_reason_unknown)
+        RuleReason.Name -> stringResource(R.string.label_rule_reason_names)
+        RuleReason.ShortCode -> stringResource(R.string.label_rule_reason_short_codes)
+        is RuleReason.Prefix -> stringResource(R.string.label_rule_reason_prefix, RulePrefixes.format(rule.prefix))
+        is RuleReason.Country -> stringResource(R.string.label_rule_reason_country, PhoneNumbers.country(rule.region, locale).name)
+        is RuleReason.Word -> stringResource(R.string.label_rule_reason_word, rule.word)
     }
 }

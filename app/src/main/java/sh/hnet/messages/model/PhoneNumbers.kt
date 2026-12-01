@@ -86,6 +86,45 @@ object PhoneNumbers {
         null
     }
 
+    /** The country of [number] as a region code ("PL"), read where the app reads it ([regionOf]); null when it can't be told. */
+    fun regionCode(number: String, region: String): String? {
+        val parsed = try {
+            util.parse(number, regionOf(number, region).uppercase(Locale.ROOT))
+        } catch (_: NumberParseException) {
+            return null
+        }
+        if (!util.isValidNumber(parsed)) return null
+        return util.getRegionCodeForNumber(parsed)?.takeIf { it != UNKNOWN_REGION && it != "001" }
+    }
+
+    /** The country of "+" and digits by its calling code alone, its main country ("+44…" is GB; "+1…" none – many countries share it); for numbers the library can't validate. */
+    fun regionOfInternational(international: String): String? {
+        val digits = international.removePrefix("+")
+        if (digits.startsWith('0')) return null
+        val code = (1..minOf(3, digits.length)).map { digits.take(it).toInt() }.firstOrNull { util.getRegionCodeForCountryCode(it) != UNKNOWN_REGION } ?: return null
+        if (code == 1) return null
+        return util.getRegionCodeForCountryCode(code).takeIf { it != UNKNOWN_REGION && it != "001" }
+    }
+
+    /** A country of a list: its region code ("PL"), calling code (48), name in the app's language and flag (Dialer's and Contacts' `Country`, kept in step). */
+    data class Country(val region: String, val code: Int, val name: String, val flag: String)
+
+    /** Every country with a calling code, by name in [locale]'s order; worked out once per language. */
+    fun countries(locale: Locale): List<Country> = synchronized(listed) {
+        listed.getOrPut(locale) {
+            val collator = java.text.Collator.getInstance(locale)
+            util.supportedRegions.map { country(it, locale) }.sortedWith(compareBy(collator) { it.name })
+        }
+    }
+
+    private val listed = HashMap<Locale, List<Country>>()
+
+    fun country(region: String, locale: Locale): Country =
+        Country(region, util.getCountryCodeForRegion(region), Locale.Builder().setRegion(region).build().getDisplayCountry(locale).ifEmpty { region }, flag(region))
+
+    /** The flag as the system draws it: the two regional indicator symbols of the region code. */
+    fun flag(region: String): String = region.uppercase(Locale.ROOT).map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
+
     /** The country code of [region] ("48" for PL), for matching numbers typed without it; null for an unknown region. */
     fun countryCode(region: String): String? = util.getCountryCodeForRegion(region.uppercase(Locale.ROOT)).takeIf { it > 0 }?.toString()
 

@@ -52,14 +52,16 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
                 // Whole conversations ("thread:12", SPEC §5.10): their messages, draft and the app's flags go; their SIM stays, a setting of the person's
                 val threads = keys.filter { it.startsWith(THREAD) }.mapNotNull { it.removePrefix(THREAD).toLongOrNull() }
                 if (threads.isNotEmpty()) {
-                    val sets = threads.map { Conversations.key(store.participants(it)) }.filter { it.isNotEmpty() }
+                    // Each thread's flags key, read before its messages go (a thread left empty is gone, and its participants with it)
+                    val keyed = threads.map { it to Conversations.key(store.participants(it)) }.filter { it.second.isNotEmpty() }
                     // Their messages' own rows in the app's database too (an SMS id can come back; review)
                     val messages = threads.flatMap { store.messageKeys(it, upTo) }
                     store.deleteThreads(threads, upTo)
                     database.meta().deleteAll(messages)
                     database.sending().delete(messages.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
                     threads.forEach { database.drafts().delete(it) }
-                    database.flags().delete(sets)
+                    // The flags only of conversations now gone: one that got a message during the Undo keeps them – a caught one stays in the Blocked folder (owner's test: a message sent again while the Undo showed was screened as caught, then the delete took the catch away and it landed on the list)
+                    database.flags().delete(keyed.filter { (id, _) -> !store.hasMessages(id) }.map { it.second })
                     // Their notifications go with them (review)
                     threadsDeleted(threads)
                 }

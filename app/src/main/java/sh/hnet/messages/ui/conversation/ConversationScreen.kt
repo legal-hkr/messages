@@ -2,6 +2,8 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.ui.list.ruleName
+import sh.hnet.messages.model.RuleReason
 import sh.hnet.messages.MessagesApplication
 import sh.hnet.messages.ui.blocking.rememberBlockTargets
 import sh.hnet.messages.ui.blocking.label
@@ -327,7 +329,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val app = context.applicationContext as MessagesApplication
     val block: () -> Unit = { blockTargets?.toggle(app.blocked, resources, snackbars, messageScope) }
     // The unknown number's card (SPEC §5.3.8): a number – not a sender name or short code – that isn't a contact (known only with the contacts readable) nor blocked
-    val unknown = single != null && Addresses.kind(single) == AddressKind.NUMBER && state.people[single] == null && blockTargets?.allBlocked == false && Access.contactsGranted(context)
+    val unknown = single != null && Addresses.kind(single) == AddressKind.NUMBER && state.people[single] == null && blockTargets?.allBlocked == false && Access.contactsGranted(context) && flags?.caught != true
     val subtitle = when {
         state.group -> stringResource(R.string.label_people_count, state.addresses.size)
         single != null && Addresses.kind(single) == AddressKind.NAME -> stringResource(R.string.label_cant_reply)
@@ -461,6 +463,25 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, scrolledContainerColor = barColor),
+            )
+        }
+        // Caught by a rule (SPEC §5.11): the family's card at the top with the rule and Not spam, which moves it to the list (Undo in a snackbar)
+        flags?.caughtBy?.let { caughtBy ->
+            val movedSaid = stringResource(R.string.msg_moved_to_conversations)
+            val undoLabel = stringResource(R.string.button_undo)
+            ProblemCard(
+                R.drawable.ic_block,
+                stringResource(R.string.title_caught_by_rule),
+                ruleName(RuleReason.decode(caughtBy)).replaceFirstChar { it.titlecase(locale) },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                action = stringResource(R.string.button_not_spam),
+                onAction = {
+                    val undo = model.notSpam()
+                    messageScope.launch {
+                        snackbars.currentSnackbarData?.dismiss()
+                        if (snackbars.showSnackbar(movedSaid, actionLabel = undoLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+                    }
+                },
             )
         }
         // The conversation's SIM is off or gone (SPEC-sim-and-composer §9, board 19): the family's card, once, at the top

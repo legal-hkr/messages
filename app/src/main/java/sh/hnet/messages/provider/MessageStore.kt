@@ -385,6 +385,43 @@ class MessageStore(private val context: Context) {
         }
     }
 
+    /** Whether the user has written to [threadId] (a sent, outbox, failed or queued SMS, or a sent or outbox MMS): the blocking rules leave it alone (SPEC §5.11). Drafts don't count. */
+    fun written(threadId: Long): Boolean {
+        val sms = resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND type IN (${Telephony.Sms.MESSAGE_TYPE_SENT}, ${Telephony.Sms.MESSAGE_TYPE_OUTBOX}, ${Telephony.Sms.MESSAGE_TYPE_FAILED}, ${Telephony.Sms.MESSAGE_TYPE_QUEUED})", arrayOf(threadId.toString()), null)?.use { it.count > 0 } == true
+        if (sms) return true
+        return resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND msg_box IN (${Telephony.Mms.MESSAGE_BOX_SENT}, ${Telephony.Mms.MESSAGE_BOX_OUTBOX})", arrayOf(threadId.toString()), null)?.use { it.count > 0 } == true
+    }
+
+    /**
+     * The Blocked folder's 30 days (SPEC §5.11): deletes [threadId]'s received messages from [from] (when it was caught – what came before stays, review) to [before], none locked; returns the deleted ones' keys ("sms:12", "mms:7", for the app's own rows about them) and whether any message is left.
+     */
+    fun deleteCaught(threadId: Long, from: Long, before: Long): Pair<List<String>, Boolean> {
+        val keys = ArrayList<String>()
+        val sms = "thread_id = ? AND type = ${Telephony.Sms.MESSAGE_TYPE_INBOX} AND locked = 0 AND date >= ? AND date < ?"
+        val smsArgs = arrayOf(threadId.toString(), from.toString(), before.toString())
+        resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), sms, smsArgs, null)?.use { c -> while (c.moveToNext()) keys += "sms:${c.getLong(0)}" }
+        resolver.delete(Telephony.Sms.CONTENT_URI, sms, smsArgs)
+        // The MMS table keeps seconds
+        val mms = "thread_id = ? AND msg_box = ${Telephony.Mms.MESSAGE_BOX_INBOX} AND locked = 0 AND date >= ? AND date < ?"
+        val mmsArgs = arrayOf(threadId.toString(), (from / 1000).toString(), (before / 1000).toString())
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), mms, mmsArgs, null)?.use { c -> while (c.moveToNext()) keys += "mms:${c.getLong(0)}" }
+        resolver.delete(Telephony.Mms.CONTENT_URI, mms, mmsArgs)
+        return keys to hasMessages(threadId)
+    }
+
+    /** Whether [threadId] has any message. */
+    fun hasMessages(threadId: Long): Boolean {
+        val left = resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "thread_id = ?", arrayOf(threadId.toString()), null)?.use { it.count > 0 } == true
+        return left || resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "thread_id = ?", arrayOf(threadId.toString()), null)?.use { it.count > 0 } == true
+    }
+
+    /** The text of MMS [id] (its plain text parts), for the blocking rules' words. */
+    fun mmsText(id: Long): String = buildString {
+        resolver.query(MMS_PARTS, arrayOf("text"), "mid = ? AND ct = 'text/plain'", arrayOf(id.toString()), null)?.use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { if (isNotEmpty()) append('\n'); append(it) }
+        }
+    }
+
     /** The keys ("sms:12", "mms:7") of [threadId]'s messages up to [upTo]. */
     fun messageKeys(threadId: Long, upTo: Long): List<String> {
         val keys = ArrayList<String>()

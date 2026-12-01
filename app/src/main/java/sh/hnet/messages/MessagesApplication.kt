@@ -1,5 +1,7 @@
 package sh.hnet.messages
 
+import sh.hnet.messages.blocking.BlockedCleanupJob
+import sh.hnet.messages.blocking.Screener
 import android.app.Application
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -81,6 +83,9 @@ class MessagesApplication : Application() {
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
 
+    /** The app's own blocking rules applied to received messages (SPEC §5.11). */
+    val screener: Screener by lazy { Screener(this) }
+
     /** The system's blocked list (SPEC §5.11), shared with Dialer. */
     val blocked: BlockedNumbers by lazy { BlockedNumbers(this, appScope) }
 
@@ -103,6 +108,8 @@ class MessagesApplication : Application() {
         // The debug build's pretend SIMs, if its test receiver set any (a release build has none)
         Sims.restorePretend(this)
         MessageNotifications.createChannels(this)
+        // The Blocked folder's daily removal of what is older than 30 days
+        BlockedCleanupJob.schedule(this)
         // Messages left waiting for service by an earlier run (the job doesn't outlive a reboot): tried again soon; messages whose radio answer never came (a restart, a crash) become failed, to be sent again
         appScope.launch(Dispatchers.IO) {
             try {
