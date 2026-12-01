@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -81,7 +80,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -287,24 +285,20 @@ private fun ListPage(
                     }
                     // With something pinned, the two parts are named (owner, 1 Dec 2026: Music's section headers – primary, titleLarge, 16 dp above and 8 below); without, no headers
                     if (pinned.isNotEmpty()) item(key = "header-pinned", contentType = "header") { SectionHeader(stringResource(R.string.title_pinned)) }
-                    // The pinned ones as one segmented group at the top (SPEC §5.2.2): surfaceContainer, 8 dp from the sides, 20/6 dp corners, 2 dp apart
-                    itemsIndexed(pinned, key = { _, row -> row.conversation.threadId }, contentType = { _, _ -> "pinned" }) { index, row ->
-                        val top = if (index == 0) 20.dp else 6.dp
-                        val bottom = if (index == pinned.lastIndex) 20.dp else 6.dp
-                        val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, shape = shape, onSwipe = swiped, modifier = Modifier.animateItem().padding(start = 8.dp, end = 8.dp, bottom = if (index == pinned.lastIndex) 8.dp else 2.dp)) {
+                    // The pinned ones as plain rows under their header, a pin before the name (owner, 1 Dec 2026: with the headers the segmented group of SPEC §5.2.2 told nothing more)
+                    items(pinned, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, onSwipe = swiped, modifier = Modifier.animateItem()) {
                             ConversationRowItem(
                                 row,
                                 selected = row.conversation.threadId in selectedIds,
                                 onClick = { if (selecting) toggle(row) else onOpenConversation(row.conversation.threadId) },
                                 onLongClick = { toggle(row) },
-                                shape = shape,
                             )
                         }
                     }
                     if (pinned.isNotEmpty() && others.isNotEmpty()) item(key = "header-recent", contentType = "header") { SectionHeader(stringResource(R.string.title_recent)) }
                     items(others, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, shape = null, onSwipe = swiped, modifier = Modifier.animateItem()) {
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, onSwipe = swiped, modifier = Modifier.animateItem()) {
                             ConversationRowItem(
                                 row,
                                 selected = row.conversation.threadId in selectedIds,
@@ -448,44 +442,41 @@ private fun AppMenu(model: ConversationListViewModel, unread: Boolean, onOpenArc
 }
 
 /**
- * A row (SPEC §5.2.1): the avatar, the name (with the muted mark) and the snippet, the time and the unread count; unread rows in stronger type. A long press selects; selected, the row is on `secondaryContainer` with 20 dp corners, 8 dp in from the sides, and a check takes the avatar's place (SPEC §5.2.4, as Contacts'). A pinned row is drawn in its group ([shape]).
+ * A row (SPEC §5.2.1): the avatar, the name (with the pin and the muted mark) and the snippet, the time and the unread count; unread rows in stronger type. A long press selects; selected, the row is on `secondaryContainer` with 20 dp corners, 8 dp in from the sides, and a check takes the avatar's place (SPEC §5.2.4, as Contacts'). A pinned row has a pin before its name.
  */
 @Composable
-private fun ConversationRowItem(row: ConversationRow, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, shape: Shape? = null) {
+private fun ConversationRowItem(row: ConversationRow, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lastFirst = LocalLastFirst.current
     val conversation = row.conversation
     val unread = conversation.unread > 0
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val inGroup = shape != null
     val container by animateColorAsState(
-        when {
-            selected -> colors.secondaryContainer
-            inGroup -> colors.surfaceContainer
-            else -> colors.surface
-        },
+        if (selected) colors.secondaryContainer else colors.surface,
         MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "rowContainer",
     )
-    val clip = shape ?: if (selected) RoundedCornerShape(20.dp) else RectangleShape
+    val clip = if (selected) RoundedCornerShape(20.dp) else RectangleShape
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (selected && !inGroup) 8.dp else 0.dp)
+            .padding(horizontal = if (selected) 8.dp else 0.dp)
             .clip(clip)
             .background(container)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .heightIn(min = 72.dp)
-            .padding(horizontal = if (inGroup || selected) 8.dp else 16.dp, vertical = 8.dp),
+            .padding(horizontal = if (selected) 8.dp else 16.dp, vertical = 8.dp),
     ) {
         Crossfade(selected, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "rowAvatar") { isSelected ->
             if (isSelected) SelectedMark(48.dp) else ConversationAvatar(conversation.addresses, row.people, 48.dp)
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Pinned (owner, 1 Dec 2026): push_pin before the name, as quiet as the muted mark after it
+                if (row.pinned) Icon(painterResource(R.drawable.ic_push_pin), contentDescription = stringResource(R.string.content_description_pinned), tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 Text(
                     conversationTitle(context, conversation.addresses, row.people, lastFirst),
                     style = type.bodyLarge,
@@ -514,10 +505,10 @@ private fun ConversationRowItem(row: ConversationRow, selected: Boolean, onClick
 }
 
 /**
- * A row that swipes (SPEC §5.2.3, Settings › Display; Music's swipe-to-remove): right and left as set, off while selecting. Behind it, only while swiping, the action's color, icon and word at the side it comes from – Archive (in Archive: Unarchive) on `secondaryContainer`, Delete on `errorContainer`, read or unread on `tertiaryContainer` –, in a pinned row's own shape. The row snaps back after its action (an archived or deleted one leaves the list anyway; one put back by Undo comes back whole, as its state is kept per key).
+ * A row that swipes (SPEC §5.2.3, Settings › Display; Music's swipe-to-remove): right and left as set, off while selecting. Behind it, only while swiping, the action's color, icon and word at the side it comes from – Archive (in Archive: Unarchive) on `secondaryContainer`, Delete on `errorContainer`, read or unread on `tertiaryContainer` –. The row snaps back after its action (an archived or deleted one leaves the list anyway; one put back by Undo comes back whole, as its state is kept per key).
  */
 @Composable
-private fun SwipeableRow(row: ConversationRow, display: DisplaySettings, archive: Boolean, enabled: Boolean, shape: Shape?, onSwipe: (ConversationRow, SwipeAction) -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun SwipeableRow(row: ConversationRow, display: DisplaySettings, archive: Boolean, enabled: Boolean, onSwipe: (ConversationRow, SwipeAction) -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val dismiss = rememberSwipeToDismissBoxState()
     val swipedNow by rememberUpdatedState(onSwipe)
     val rowNow by rememberUpdatedState(row)
@@ -557,7 +548,7 @@ private fun SwipeableRow(row: ConversationRow, display: DisplaySettings, archive
                 SwipeToDismissBoxValue.EndToStart -> display.swipeLeft
                 SwipeToDismissBoxValue.Settled -> null
             }
-            if (action != null && action != SwipeAction.OFF && !removed) SwipeBackground(action, fromStart, archive, unread = row.conversation.unread > 0, shape = shape)
+            if (action != null && action != SwipeAction.OFF && !removed) SwipeBackground(action, fromStart, archive, unread = row.conversation.unread > 0)
         },
     ) { Box(Modifier.alpha(if (removed) 0f else 1f)) { content() } }
 }
@@ -566,7 +557,7 @@ private fun SwipeableRow(row: ConversationRow, display: DisplaySettings, archive
 private const val SHOW_AGAIN_MS = 2_000L
 
 @Composable
-private fun SwipeBackground(action: SwipeAction, fromStart: Boolean, archive: Boolean, unread: Boolean, shape: Shape?) {
+private fun SwipeBackground(action: SwipeAction, fromStart: Boolean, archive: Boolean, unread: Boolean) {
     val colors = MaterialTheme.colorScheme
     val (container, content) = when (action) {
         SwipeAction.DELETE -> colors.errorContainer to colors.onErrorContainer
@@ -579,7 +570,7 @@ private fun SwipeBackground(action: SwipeAction, fromStart: Boolean, archive: Bo
         else -> if (unread) R.drawable.ic_mark_chat_read to R.string.tooltip_mark_read else R.drawable.ic_mark_chat_unread to R.string.tooltip_mark_unread
     }
     Row(
-        Modifier.fillMaxSize().clip(shape ?: RectangleShape).background(container).padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().background(container).padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp, if (fromStart) Alignment.Start else Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
     ) {

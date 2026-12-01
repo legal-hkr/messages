@@ -283,6 +283,7 @@
     <string name="msg_nothing_to_mark_unread">Te rozmowy nie mają odebranych wiadomości do oznaczenia.</string>
     <string name="title_pinned">Przypięte</string>
     <string name="title_recent">Ostatnie</string>
+    <string name="content_description_pinned">Przypięta</string>
     <string name="content_description_search">Szukaj</string>
     <string name="content_description_clear">Wyczyść</string>
     <string name="hint_search">Szukaj w wiadomościach</string>
