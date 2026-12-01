@@ -24,6 +24,8 @@ sealed interface Screen : NavKey {
     @Serializable data object SettingsSending : Screen
     @Serializable data object SettingsMms : Screen
     @Serializable data object SettingsAppearance : Screen
+    @Serializable data object SettingsBlocking : Screen
+    @Serializable data object SettingsBlockedNumbers : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen
     @Serializable data object SettingsLanguage : Screen

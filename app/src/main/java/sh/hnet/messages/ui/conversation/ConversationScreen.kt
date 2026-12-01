@@ -2,6 +2,13 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.MessagesApplication
+import sh.hnet.messages.ui.blocking.rememberBlockTargets
+import sh.hnet.messages.ui.blocking.label
+import sh.hnet.messages.ui.components.LocalMessageScope
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -313,6 +320,14 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
 
     val single = state.addresses.singleOrNull()
     val title = conversationTitle(context, state.addresses, state.people, lastFirst)
+    // Block (SPEC §5.11): a one-to-one conversation's number or sender name; the system's list says whether it is blocked
+    val blockTargets = rememberBlockTargets(listOfNotNull(single))
+    val resources = LocalResources.current
+    val messageScope = LocalMessageScope.current
+    val app = context.applicationContext as MessagesApplication
+    val block: () -> Unit = { blockTargets?.toggle(app.blocked, resources, snackbars, messageScope) }
+    // The unknown number's card (SPEC §5.3.8): a number – not a sender name or short code – that isn't a contact (known only with the contacts readable) nor blocked
+    val unknown = single != null && Addresses.kind(single) == AddressKind.NUMBER && state.people[single] == null && blockTargets?.allBlocked == false && Access.contactsGranted(context)
     val subtitle = when {
         state.group -> stringResource(R.string.label_people_count, state.addresses.size)
         single != null && Addresses.kind(single) == AddressKind.NAME -> stringResource(R.string.label_cant_reply)
@@ -436,6 +451,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                             },
                             onMute = model::mute,
                             onNotifications = { runCatching { context.startActivity(conversationNotificationSettings(context, model.threadNow())) } },
+                            block = blockTargets?.label(),
+                            onBlock = block,
                             onDelete = {
                                 onLeave("", null)
                                 onDelete(setOf(model.deleteKey()), deletedConversation)
@@ -505,6 +522,11 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         jump = null
                     },
                     onMessageNumber = onMessageNumber,
+                    top = if (unknown) {
+                        { UnknownNumberCard(onBlock = block, onAddContact = { if (!Intents.addContact(context, single)) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) } }) }
+                    } else {
+                        null
+                    },
                     onTap = { message ->
                         when {
                             selecting -> {
@@ -702,6 +724,7 @@ private fun Messages(
     onMessageNumber: (String) -> Unit,
     onTap: (Message) -> Boolean,
     onLongPress: (Message) -> Unit,
+    top: (@Composable () -> Unit)? = null,
 ) {
     // Newest first in a list drawn from the bottom: the conversation opens at its newest message and stays anchored there
     val rows = remember(state.items) { state.items.asReversed() }
@@ -768,6 +791,31 @@ private fun Messages(
                         modifier = Modifier.animateItem(),
                     )
                 }
+            }
+        }
+        // Above the oldest message, scrolling with them (SPEC §5.3.8), once the whole conversation is read: its true start
+        if (top != null && !state.more) item(key = "top", contentType = "top") { top() }
+    }
+}
+
+/**
+ * A number not in the contacts (SPEC §5.3.8, board 09): the family's card (as [ProblemCard]: surfaceContainerHigh, 24 dp corners, the icon in primary) with "This number isn't in your contacts", outlined Block and tonal Add to contacts. Gone once the number is a contact or blocked.
+ */
+@Composable
+private fun UnknownNumberCard(onBlock: () -> Unit, onAddContact: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_person_add), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                Text(stringResource(R.string.msg_unknown_number), style = MaterialTheme.typography.titleMedium)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.End)) {
+                OutlinedButton(onClick = onBlock) { Text(stringResource(R.string.button_block)) }
+                FilledTonalButton(onClick = onAddContact) { Text(stringResource(R.string.label_add_contact)) }
             }
         }
     }
@@ -889,7 +937,7 @@ private val FAB_MENU_INSET = 16.dp
  * The conversation's menu (SPEC §5.3.1, board 03), in the family's groups: Details; Archive or Unarchive, Mute (its times) or Unmute, Notification settings (the system's page for this conversation); Delete conversation in the error color. Search in this conversation and Media and files join with their parts, Block with blocking.
  */
 @Composable
-private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onSearch: () -> Unit, onMedia: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, onDelete: () -> Unit) {
+private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onSearch: () -> Unit, onMedia: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, block: Int?, onBlock: () -> Unit, onDelete: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var muting by remember { mutableStateOf(false) }
     val muted = flags?.muted() == true
@@ -901,7 +949,8 @@ private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDet
             Item(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, if (muted) R.string.tooltip_unmute else R.string.tooltip_mute) { if (muted) onMute(null) else muting = true },
             Item(R.drawable.ic_open_in_new, R.string.label_notifications, action = onNotifications),
         ),
-        listOf(Item(R.drawable.ic_delete, R.string.menu_delete_conversation, error = true, action = onDelete)),
+        // Block or Unblock, then Delete in the error color (as Dialer's details)
+        listOfNotNull(block?.let { Item(R.drawable.ic_block, it, action = onBlock) }, Item(R.drawable.ic_delete, R.string.menu_delete_conversation, error = true, action = onDelete)),
     )
     Box {
         TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.content_description_more), { open = true })

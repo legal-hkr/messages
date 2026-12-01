@@ -2,6 +2,14 @@
 
 package sh.hnet.messages.ui.list
 
+import sh.hnet.messages.phone.Access
+import sh.hnet.messages.ui.blocking.BlockTargets
+import sh.hnet.messages.ui.blocking.rememberBlockTargets
+import sh.hnet.messages.ui.conversation.Intents
+import sh.hnet.messages.model.Addresses
+import sh.hnet.messages.model.AddressKind
+import sh.hnet.messages.ui.components.LocalMessageScope
+import androidx.compose.ui.platform.LocalResources
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -176,6 +184,11 @@ private fun ListPage(
     LaunchedEffect(access.state.role) { model.refreshAccess() }
     val snackbars = LocalSnackbars.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    // Block's Undo in the shell: the snackbar outlives the page
+    val messageScope = LocalMessageScope.current
+    val noContactsApp = stringResource(R.string.msg_no_app_for_link)
     val rows = (state as? ListState.Ready)?.rows.orEmpty()
     // Null until read: no swipe acts on the defaults before the setting is known (review)
     val display by model.display.collectAsStateWithLifecycle(null)
@@ -331,6 +344,14 @@ private fun ListPage(
                 onMute = { time ->
                     model.mute(selected, time)
                     selectedIds = emptyList()
+                },
+                onBlock = { targets ->
+                    targets.toggle(app.blocked, resources, snackbars, messageScope)
+                    selectedIds = emptyList()
+                },
+                onAddContact = { address ->
+                    selectedIds = emptyList()
+                    if (!Intents.addContact(context, address)) scope.launch { snackbars.showSnackbar(noContactsApp, duration = SnackbarDuration.Short) }
                 },
                 onDelete = {
                     // One at once with Undo; several asked first (SPEC §5.2.4)
@@ -600,9 +621,17 @@ private fun ListSelectionToolbar(
     onArchive: (Boolean) -> Unit,
     onRead: (Boolean) -> Unit,
     onMute: (MuteFor?) -> Unit,
+    onBlock: (BlockTargets) -> Unit,
+    onAddContact: (String) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Block (SPEC §5.11): one-to-one conversations only, each one's number or sender name; Unblock when every one is blocked
+    val singles = selected.mapNotNull { it.conversation.addresses.singleOrNull() }
+    val blockTargets = rememberBlockTargets(if (singles.size == selected.size) singles else emptyList())
+    val context = LocalContext.current
+    // Add to contacts (SPEC §5.2.2): one conversation with one number not in the contacts
+    val addable = selected.singleOrNull()?.let { row -> row.conversation.addresses.singleOrNull()?.takeIf { Addresses.kind(it) == AddressKind.NUMBER && row.people[it] == null && Access.contactsGranted(context) } }
     val allPinned = selected.isNotEmpty() && selected.all { it.pinned }
     val anyUnread = selected.any { it.conversation.unread > 0 }
     val allMuted = selected.isNotEmpty() && selected.all { it.muted }
@@ -627,6 +656,10 @@ private fun ListSelectionToolbar(
                 onMute(time)
             })
         }
+        blockTargets?.let { targets ->
+            TooltipIconButton(R.drawable.ic_block, stringResource(if (targets.allBlocked) R.string.tooltip_unblock else R.string.tooltip_block), { onBlock(targets) })
+        }
+        addable?.let { address -> TooltipIconButton(R.drawable.ic_person_add, stringResource(R.string.label_add_contact), { onAddContact(address) }) }
         TooltipIconButton(
             R.drawable.ic_delete,
             stringResource(R.string.button_delete),

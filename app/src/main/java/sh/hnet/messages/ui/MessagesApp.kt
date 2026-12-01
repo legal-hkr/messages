@@ -2,6 +2,8 @@
 
 package sh.hnet.messages.ui
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,9 +64,12 @@ import sh.hnet.messages.ui.components.LocalAvatarColors
 import sh.hnet.messages.ui.components.LocalLastFirst
 import sh.hnet.messages.ui.components.LocalSnackbarLift
 import sh.hnet.messages.ui.components.LocalSnackbarRaise
+import sh.hnet.messages.ui.components.LocalMessageScope
 import sh.hnet.messages.ui.components.LocalSnackbars
 import sh.hnet.messages.ui.conversation.ConversationScreen
 import sh.hnet.messages.ui.conversation.ConversationViewModel
+import sh.hnet.messages.ui.blocking.BlockedNumbersScreen
+import sh.hnet.messages.ui.blocking.BlockingScreen
 import sh.hnet.messages.ui.conversation.DetailsScreen
 import sh.hnet.messages.ui.conversation.MediaScreen
 import sh.hnet.messages.ui.list.ArchiveScreen
@@ -216,11 +221,18 @@ fun MessagesApp(request: OpenRequest?) {
         }
     }
 
-    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars, LocalSnackbarLift provides snackbarLift, LocalSnackbarRaise provides snackbarRaise) {
+    // The blocked list read again on every return (review): the role may have come or gone on the system's page meanwhile
+    LifecycleResumeEffect(Unit) {
+        app.blocked.refresh()
+        onPauseOrDispose { }
+    }
+
+    CompositionLocalProvider(LocalAvatarColors provides display.avatarColors, LocalLastFirst provides display.lastFirst, LocalSnackbars provides snackbars, LocalMessageScope provides scope, LocalSnackbarLift provides snackbarLift, LocalSnackbarRaise provides snackbarRaise) {
         Scaffold(
             contentWindowInsets = WindowInsets(0),
             snackbarHost = {
-                SnackbarHost(snackbars, Modifier.padding(bottom = snackbarRaise.value)) { data ->
+                // Above the system's navigation area, as the family's hosts (decisions-snackbars; Dialer's): with none the snackbar lay over the gesture line (owner, 1 Dec 2026); a page that covers the bottom raises it further
+                SnackbarHost(snackbars, Modifier.navigationBarsPadding().padding(bottom = snackbarRaise.value)) { data ->
                     Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp).onSizeChanged { snackbarHeight = with(density) { it.height.toDp() } })
                 }
             },
@@ -303,6 +315,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onOpenSending = { stack.add(Screen.SettingsSending) },
                             onOpenMms = { stack.add(Screen.SettingsMms) },
                             onOpenAppearance = { stack.add(Screen.SettingsAppearance) },
+                            onOpenBlocking = { stack.add(Screen.SettingsBlocking) },
                             onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
                             onOpenReset = { stack.add(Screen.SettingsReset) },
                             onOpenAbout = { stack.add(Screen.SettingsAbout) },
@@ -311,6 +324,8 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.SettingsSending> { SendingScreen(onBack = back) }
                     entry<Screen.SettingsMms> { MmsScreen(onBack = back) }
                     entry<Screen.SettingsAppearance> { AppearanceScreen(onBack = back) }
+                    entry<Screen.SettingsBlocking> { BlockingScreen(onBack = back, onOpenList = { stack.add(Screen.SettingsBlockedNumbers) }) }
+                    entry<Screen.SettingsBlockedNumbers> { BlockedNumbersScreen(onBack = back) }
                     entry<Screen.SettingsAbout> {
                         AboutScreen(
                             onBack = back,

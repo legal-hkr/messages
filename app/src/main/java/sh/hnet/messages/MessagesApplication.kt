@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import sh.hnet.messages.contacts.People
+import sh.hnet.messages.data.BlockedNumbers
 import sh.hnet.messages.data.DeleteQueue
 import sh.hnet.messages.data.DraftDao
 import sh.hnet.messages.data.MessageMeta
@@ -79,6 +80,9 @@ class MessagesApplication : Application() {
 
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
+
+    /** The system's blocked list (SPEC §5.11), shared with Dialer. */
+    val blocked: BlockedNumbers by lazy { BlockedNumbers(this, appScope) }
 
     val deletes: DeleteQueue by lazy {
         DeleteQueue(appScope, store, database, threadsDeleted = { ids -> ids.forEach { MessageNotifications.cancelConversation(this, it) } }) { ConversationShortcuts.prune(this, store) }

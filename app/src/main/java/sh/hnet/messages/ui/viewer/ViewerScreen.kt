@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -425,10 +424,10 @@ private fun ViewerScreen(
         }
     }
     // The shell's snackbars above the toolbar while the viewer is open
+    // Over the navigation area, which the shell's host already keeps
     val raise = LocalSnackbarRaise.current
-    val navigation = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-    DisposableEffect(raise, navigation) {
-        raise.value = navigation + SNACKBAR_ABOVE
+    DisposableEffect(raise) {
+        raise.value = SNACKBAR_ABOVE
         onDispose { raise.value = 0.dp }
     }
 

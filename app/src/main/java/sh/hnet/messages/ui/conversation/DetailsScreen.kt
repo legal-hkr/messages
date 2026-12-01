@@ -2,6 +2,11 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.ui.blocking.rememberBlockTargets
+import sh.hnet.messages.ui.blocking.label
+import sh.hnet.messages.ui.components.LocalMessageScope
+import androidx.compose.ui.platform.LocalResources
+import sh.hnet.messages.MessagesApplication
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +92,10 @@ fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNum
     val scope = rememberCoroutineScope()
     val noApp = stringResource(R.string.msg_no_app_for_link)
     val tell: (Boolean) -> Unit = { opened -> if (!opened) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) } }
+    val app = context.applicationContext as MessagesApplication
+    val resources = LocalResources.current
+    val messageScope = LocalMessageScope.current
+    val blockTargets = rememberBlockTargets(listOfNotNull(state.addresses.singleOrNull()))
     SettingsPage(title = stringResource(R.string.title_details), onBack = onBack) {
         Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ConversationAvatar(state.addresses, state.people, 96.dp)
@@ -182,6 +191,13 @@ fun DetailsScreen(model: ConversationViewModel, onBack: () -> Unit, onMessageNum
             ) {
                 Icon(painterResource(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive), contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(stringResource(if (archived) R.string.tooltip_unarchive else R.string.tooltip_archive), modifier = Modifier.padding(start = 8.dp))
+            }
+            // Block or Unblock (SPEC §5.11) a one-to-one conversation's number or sender name; the conversation stays (the owner, 1 Dec 2026)
+            blockTargets?.let { targets ->
+                OutlinedButton(onClick = { targets.toggle(app.blocked, resources, snackbars, messageScope) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                    Icon(painterResource(R.drawable.ic_block), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(targets.label()), modifier = Modifier.padding(start = 8.dp))
+                }
             }
             DestructiveButton(stringResource(R.string.menu_delete_conversation), R.drawable.ic_delete, onClick = {
                 onLeave("", null)
