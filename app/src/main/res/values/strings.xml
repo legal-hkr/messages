@@ -280,6 +280,8 @@
     <string name="label_swipe_off">Off</string>
     <string name="msg_swipes">In Archive, the Archive swipe restores conversations.</string>
     <string name="msg_nothing_to_mark_unread">These conversations have no received messages to mark.</string>
+    <string name="title_pinned">Pinned</string>
+    <string name="title_recent">Recent</string>
     <string name="msg_microphone_off">The app has no access to the microphone.</string>
     <string name="msg_recording_failed">Couldn’t start recording. The microphone may be in use.</string>
     <string name="content_description_show_hdr">Show in HDR</string>

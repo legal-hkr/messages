@@ -281,6 +281,8 @@
     <string name="label_swipe_off">Wyłączone</string>
     <string name="msg_swipes">W Archiwum przesunięcie „Archiwizuj” przywraca rozmowy.</string>
     <string name="msg_nothing_to_mark_unread">Te rozmowy nie mają odebranych wiadomości do oznaczenia.</string>
+    <string name="title_pinned">Przypięte</string>
+    <string name="title_recent">Ostatnie</string>
     <string name="msg_microphone_off">Aplikacja nie ma dostępu do mikrofonu.</string>
     <string name="msg_recording_failed">Nie udało się rozpocząć nagrywania. Mikrofon może być zajęty.</string>
     <string name="content_description_show_hdr">Pokaż w HDR</string>

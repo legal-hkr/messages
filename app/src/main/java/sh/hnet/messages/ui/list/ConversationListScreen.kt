@@ -239,6 +239,8 @@ private fun ListPage(
                             }
                         }
                     }
+                    // With something pinned, the two parts are named (owner, 1 Dec 2026: Music's section headers – primary, titleLarge, 16 dp above and 8 below); without, no headers
+                    if (pinned.isNotEmpty()) item(key = "header-pinned", contentType = "header") { SectionHeader(stringResource(R.string.title_pinned)) }
                     // The pinned ones as one segmented group at the top (SPEC §5.2.2): surfaceContainer, 8 dp from the sides, 20/6 dp corners, 2 dp apart
                     itemsIndexed(pinned, key = { _, row -> row.conversation.threadId }, contentType = { _, _ -> "pinned" }) { index, row ->
                         val top = if (index == 0) 20.dp else 6.dp
@@ -254,6 +256,7 @@ private fun ListPage(
                             )
                         }
                     }
+                    if (pinned.isNotEmpty() && others.isNotEmpty()) item(key = "header-recent", contentType = "header") { SectionHeader(stringResource(R.string.title_recent)) }
                     items(others, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
                         SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null, shape = null, onSwipe = swiped, modifier = Modifier.animateItem()) {
                             ConversationRowItem(
@@ -530,6 +533,19 @@ private fun SwipeBackground(action: SwipeAction, fromStart: Boolean, archive: Bo
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!fromStart) Icon(painterResource(icon), contentDescription = null, tint = content)
     }
+}
+
+/** A part of the list's name (Music's section header): primary, titleLarge, 16 dp above and 8 below. */
+@Composable
+private fun SectionHeader(label: String) {
+    Text(
+        label,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp).semantics { heading() },
+    )
 }
 
 /** A selected row's avatar (SPEC §5.2.4, Contacts'): a primary circle with a check. */
