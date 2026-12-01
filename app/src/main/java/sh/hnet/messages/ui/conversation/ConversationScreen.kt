@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,7 +67,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipEntry
@@ -295,7 +296,14 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val delete: (Set<String>) -> Unit = { keys ->
         onDelete(keys, if (keys.size == 1) deletedOne else deletedMany.format(keys.size))
     }
-    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    // The messages' list here, so the top bar can follow it: older messages above the view give the bar its scrolled color from the start (owner, 1 Dec 2026: a conversation opened at its newest – the list's start, as it is drawn from the bottom – showed the bar unscrolled until scrolled to the top and back, as M3's scroll behavior learns only from scrolling)
+    val list = rememberLazyListState()
+    val olderAbove by remember { derivedStateOf { list.canScrollForward } }
+    val barColor by animateColorAsState(
+        if (olderAbove) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "barColor",
+    )
     val imeInsets = WindowInsets.ime
     val navigationInsets = WindowInsets.navigationBars
     val full = attached.size + adding >= MmsPacking.MAX_ATTACHMENTS
@@ -333,7 +341,6 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     Column(
         Modifier
             .fillMaxSize()
-            .nestedScroll(scroll.nestedScrollConnection)
             // The composer rides above the keyboard; without it, above the navigation bar
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
@@ -380,7 +387,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         })
                     }
                 },
-                scrollBehavior = scroll,
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, scrolledContainerColor = barColor),
             )
         }
         // The conversation's SIM is off or gone (SPEC-sim-and-composer §9, board 19): the family's card, once, at the top
@@ -428,6 +435,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                 }
                 CompositionLocalProvider(LocalMms provides mmsActions) {
                 Messages(
+                    list,
                     state,
                     bubbleWidth,
                     selected.mapTo(HashSet()) { it.key },
@@ -625,6 +633,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
  */
 @Composable
 private fun Messages(
+    list: LazyListState,
     state: ConversationState,
     bubbleWidth: Dp,
     selected: Set<String>,
@@ -638,7 +647,6 @@ private fun Messages(
     onTap: (Message) -> Boolean,
     onLongPress: (Message) -> Unit,
 ) {
-    val list = rememberLazyListState()
     // Newest first in a list drawn from the bottom: the conversation opens at its newest message and stays anchored there
     val rows = remember(state.items) { state.items.asReversed() }
     // Read from the list's own layout (state), so it follows each page as it arrives
