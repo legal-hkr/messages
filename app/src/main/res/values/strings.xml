@@ -383,6 +383,7 @@
     <string name="label_snippet_reaction_removed">Reaction removed from “%1$s”</string>
     <string name="menu_show_as_bubble">Show as bubble</string>
     <string name="content_description_open_in_app">Open in the app</string>
+    <string name="button_copy_code">Copy code</string>
     <string name="label_rule_line">Rule: %1$s</string>
     <string name="label_rule_reason_unknown">unknown senders</string>
     <string name="label_rule_reason_names">sender names</string>

@@ -2,6 +2,9 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.model.Codes
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.ui.platform.LocalDensity
 import sh.hnet.messages.model.Reaction
 import androidx.compose.foundation.clickable
@@ -246,6 +249,9 @@ private fun Bubble(message: Message, position: GroupPosition, maxWidth: Dp, sele
                         files.forEach { FileRow(it, mms) }
                         message.subject?.let { Text(it, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
                         if (message.text.isNotBlank()) LinkedText(message, onMessageNumber)
+                        // A received one-time code: Copy code under the text (SPEC §4.1, §5.14); not while selecting (any bubble: a tap then selects; review)
+                        val code = remember(message.text, message.own) { if (message.own) null else Codes.find(message.text)?.code }
+                        if (code != null && !mms.selecting) CodeChip(code)
                     }
                 }
             }
@@ -494,4 +500,16 @@ private fun ReactionChip(reactions: List<Reaction>, onClick: () -> Unit, modifie
             if (people > 1) Text(formatCount(people), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Copy code (SPEC §4.1, §5.14): the family's outlined chip under the text; the code goes to the clipboard marked sensitive, and the system confirms it. */
+@Composable
+private fun CodeChip(code: String) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    AssistChip(
+        onClick = { scope.launch { clipboard.setClipEntry(ClipEntry(codeClip(code))) } },
+        label = { Text(stringResource(R.string.button_copy_code)) },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+    )
 }

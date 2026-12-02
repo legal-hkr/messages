@@ -2,6 +2,9 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.model.Codes
+import android.content.ClipDescription
+import android.os.PersistableBundle
 import sh.hnet.messages.model.Reaction
 import sh.hnet.messages.ui.components.AddressAvatar
 import androidx.compose.ui.unit.sp
@@ -81,8 +84,10 @@ fun SelectionBar(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelect
  * The selection's actions in place of the composer (SPEC §5.3.6), as Contacts' floating toolbar: Copy text, Forward and Share (one message), Details (one message), Retry (one failed or waiting SMS), Delete last in the error color. With several messages only Copy and Delete act.
  */
 @Composable
-fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState>, onCopy: () -> Unit, onForward: () -> Unit, onShare: () -> Unit, onDetails: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState>, onCopy: () -> Unit, onForward: () -> Unit, onShare: () -> Unit, onDetails: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier, onCopyCode: (String) -> Unit = {}) {
     val one = selected.singleOrNull()
+    // One received message with a one-time code: Copy code (SPEC §5.3.6), before Delete
+    val code = one?.takeIf { !it.own }?.let { Codes.find(it.text)?.code }
     HorizontalFloatingToolbar(
         expanded = true,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -97,6 +102,7 @@ fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState
         if (one != null && one.retryable(sendStates[one.id])) {
             TooltipIconButton(R.drawable.ic_refresh, stringResource(R.string.button_retry), onRetry)
         }
+        code?.let { TooltipIconButton(R.drawable.ic_password, stringResource(R.string.button_copy_code), { onCopyCode(it) }) }
         TooltipIconButton(
             R.drawable.ic_delete,
             stringResource(R.string.button_delete),
@@ -119,6 +125,11 @@ fun forwarded(message: Message): Shared = Shared(message.text.takeIf { it.isNotB
 fun joinedText(messages: List<Message>): String = messages.sortedBy { it.date }.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
 
 fun copyClip(text: String): ClipData = ClipData.newPlainText(null, text)
+
+/** A one-time code for the clipboard (SPEC §5.14): marked sensitive, so the system doesn't show it in its confirmation or the keyboard's suggestions. */
+fun codeClip(code: String): ClipData = ClipData.newPlainText(null, code).apply {
+    description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+}
 
 /** The system's share sheet with the text (SPEC §5.3.6: Share). */
 fun shareText(context: Context, text: String) {

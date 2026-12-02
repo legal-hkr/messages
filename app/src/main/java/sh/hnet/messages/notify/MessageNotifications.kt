@@ -1,5 +1,9 @@
 package sh.hnet.messages.notify
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import sh.hnet.messages.model.Codes
 import sh.hnet.messages.ui.bubble.BubbleActivity
 import sh.hnet.messages.data.Conversations
 import sh.hnet.messages.MessagesApplication
@@ -160,6 +164,14 @@ object MessageNotifications {
         shortcut?.let { builder.setShortcutId(it).setLocusId(LocusId(it)) }
         // Silent also when posted anew (the old one dismissed, a new thread): the user's own reply never rings. The framework's way (NotificationCompat.setSilent's): a group that alerts only for its summary, which it never has
         if (!alert || reply != null) builder.setGroup(GROUP_SILENT).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        // Copy code first (SPEC §5.12, §5.14): the newest unread message's code, with the setting on
+        if (!expandBubble && copyCodeOn(context)) {
+            unread.asReversed().firstNotNullOfOrNull { if (it.own) null else Codes.find(it.text)?.code }?.let { code ->
+                builder.addAction(copyCodeAction(context, threadId, code))
+                // Ours only: the system's assistant may offer its own Copy beside it (review)
+                builder.setAllowSystemGeneratedContextualActions(false)
+            }
+        }
         // Reply where a message can go: one person or a group, not a sender name (a group's reply is a group MMS, SPEC §5.6). It stays after a reply: more can follow
         if (participants.isNotEmpty() && participants.all { Addresses.canReply(it) }) builder.addAction(replyAction(context, threadId, participants.singleOrNull()))
         if (unread.isNotEmpty() && !expandBubble) builder.addAction(markReadAction(context, threadId))
@@ -227,6 +239,18 @@ object MessageNotifications {
             .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
             .setAllowGeneratedReplies(true)
             .build()
+    }
+
+    /** The Copy code setting as stored (review: a cold start read the flow's initial value): read here, off the main thread as notifications are posted; on when it can't be read. */
+    private fun copyCodeOn(context: Context): Boolean {
+        val app = context.applicationContext as? MessagesApplication ?: return true
+        return runCatching { runBlocking { withTimeoutOrNull(500) { app.preferences.copyCode.first() } } }.getOrNull() ?: true
+    }
+
+    /** Copy code (SPEC §5.14): the code to the clipboard, marked sensitive; the system confirms it. */
+    private fun copyCodeAction(context: Context, threadId: Long, code: String): Notification.Action {
+        val intent = PendingIntent.getBroadcast(context, threadId.toInt(), NotificationActions.intent(context, NotificationActions.ACTION_COPY_CODE, threadId, code = code), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_content_copy), context.getString(R.string.button_copy_code), intent).build()
     }
 
     /** Mark as read (SPEC §5.12), without opening the app. */

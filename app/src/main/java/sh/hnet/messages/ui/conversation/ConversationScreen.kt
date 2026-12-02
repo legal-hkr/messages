@@ -624,6 +624,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         selected.singleOrNull()?.let { onForward(forwarded(it)) }
                         clearSelection()
                     },
+                    onCopyCode = { code ->
+                        scope.launch { clipboard.setClipEntry(ClipEntry(codeClip(code))) }
+                        clearSelection()
+                    },
                     onShare = {
                         shareText(context, joinedText(selected))
                         clearSelection()

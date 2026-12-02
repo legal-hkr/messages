@@ -1,5 +1,7 @@
 package sh.hnet.messages.notify
 
+import android.content.ClipboardManager
+import sh.hnet.messages.ui.conversation.codeClip
 import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -27,6 +29,13 @@ class NotificationActions : BroadcastReceiver() {
         val app = context.applicationContext as MessagesApplication
         val reply = if (intent.action == ACTION_REPLY) RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()?.takeIf { it.isNotBlank() } else null
         val address = data.getQueryParameter(PARAM_TO)
+        // Copy code: at once, nothing else changes (the notification stays: the code may be needed again)
+        if (intent.action == ACTION_COPY_CODE) {
+            data.getQueryParameter(PARAM_CODE)?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }?.let { code ->
+                runCatching { context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(codeClip(code)) }
+            }
+            return
+        }
         val pending = goAsync()
         app.appScope.launch(Dispatchers.IO) {
             val colors = runCatching { app.preferences.display.first().avatarColors }.getOrDefault(false)
@@ -109,12 +118,17 @@ class NotificationActions : BroadcastReceiver() {
         private const val TAG = "NotificationActions"
         const val ACTION_REPLY = "sh.hnet.messages.action.REPLY"
         const val ACTION_MARK_READ = "sh.hnet.messages.action.MARK_READ"
+        const val ACTION_COPY_CODE = "sh.hnet.messages.action.COPY_CODE"
+        private const val PARAM_CODE = "code"
         const val KEY_REPLY = "reply"
         private const val PARAM_TO = "to"
 
         /** An explicit intent for [threadId]'s action; its data carries the thread (and a reply's [address]) and tells the threads' intents apart. */
-        fun intent(context: Context, action: String, threadId: Long, address: String? = null): Intent {
-            val data = Uri.Builder().scheme("notification").authority(threadId.toString()).apply { address?.let { appendQueryParameter(PARAM_TO, it) } }.build()
+        fun intent(context: Context, action: String, threadId: Long, address: String? = null, code: String? = null): Intent {
+            val data = Uri.Builder().scheme("notification").authority(threadId.toString()).apply {
+                address?.let { appendQueryParameter(PARAM_TO, it) }
+                code?.let { appendQueryParameter(PARAM_CODE, it) }
+            }.build()
             return Intent(action, data, context, NotificationActions::class.java)
         }
     }

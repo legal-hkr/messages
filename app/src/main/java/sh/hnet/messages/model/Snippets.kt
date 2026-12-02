@@ -2,8 +2,8 @@ package sh.hnet.messages.model
 
 /**
  * The list row's second line (SPEC §5.2.1): a state when the newest message is in one, else who wrote
- * and the beginning of what, or a reaction. Scheduled messages and one-time codes join it with
- * their stages.
+ * and the beginning of what (a received one-time code masked), or a reaction. Scheduled messages join it with
+ * their stage.
  */
 sealed interface Snippet {
     data object Sending : Snippet
@@ -51,7 +51,8 @@ object Snippets {
         if (!message.own && message.attachments.isEmpty() && message.subject == null) {
             Reactions.parse(message.text)?.let { return Snippet.Reacted(who, it.emoji, oneLine(it.quote), it.removed) }
         }
-        val text = oneLine(message.text).ifEmpty { oneLine(message.subject.orEmpty()) }
+        // A received one-time code masked (SPEC §5.14): never more prominent than the rest of the line
+        val text = oneLine(if (message.own) message.text else Codes.masked(message.text)).ifEmpty { oneLine(message.subject.orEmpty()) }
         return Snippet.Content(who, text, message.attachments.firstOrNull()?.kind)
     }
 

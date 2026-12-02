@@ -125,6 +125,11 @@ class Preferences(private val context: Context) {
         return at
     }
 
+    /** Settings › Notifications › Copy code in notifications (SPEC §5.14), on by default. */
+    val copyCode: Flow<Boolean> = context.settings.data.catch { emit(emptyPreferences()) }.map { it[COPY_CODE] ?: true }
+
+    suspend fun setCopyCode(on: Boolean) = context.settings.edit { it[COPY_CODE] = on }
+
     suspend fun setMmsAutoDownload(on: Boolean) = context.settings.edit { it[MMS_AUTO] = on }
 
     suspend fun setMmsInRoaming(on: Boolean) = context.settings.edit { it[MMS_ROAMING] = on }
@@ -178,6 +183,7 @@ class Preferences(private val context: Context) {
         val MMS_ROAMING = booleanPreferencesKey("mms_in_roaming")
         val MMS_PICTURE_SIZE = stringPreferencesKey("mms_picture_size")
         val MMS_VOICE_QUALITY = stringPreferencesKey("mms_voice_quality")
+        val COPY_CODE = booleanPreferencesKey("copy_code")
         val BLOCK_UNKNOWN = booleanPreferencesKey("block_unknown")
         val BLOCK_NAMES = booleanPreferencesKey("block_names")
         val BLOCK_SHORT_CODES = booleanPreferencesKey("block_short_codes")
