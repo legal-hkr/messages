@@ -2,6 +2,10 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.model.Reaction
+import sh.hnet.messages.ui.components.AddressAvatar
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import sh.hnet.messages.share.Shared
 import sh.hnet.messages.share.SharedItem
 import android.content.ActivityNotFoundException
@@ -216,3 +220,30 @@ private fun reason(meta: MessageMeta): String = when (runCatching { SendFailure.
     SendFailure.OTHER, null -> stringResource(R.string.reason_other, meta.code ?: 0)
 }
 
+/**
+ * Reactions (SPEC §5.3.5): a row for each – the person's avatar and name, the message as it came, the emoji –, and the note that these came as messages from an iPhone or Google Messages.
+ */
+@Composable
+fun ReactionsSheet(reactions: List<Reaction>, people: Map<String, Person>, lastFirst: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(stringResource(R.string.title_reactions), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                reactions.forEachIndexed { index, reaction ->
+                    val person = people[reaction.reactor]
+                    SegmentedListItem(
+                        shapes = groupShapes(index, reactions.size),
+                        colors = settingsRowColors(),
+                        leadingContent = { AddressAvatar(reaction.reactor, person, 40.dp) },
+                        supportingContent = { Text(reaction.text, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = { Text(reaction.emoji, fontSize = 24.sp) },
+                    ) {
+                        Text(person?.shownName(lastFirst) ?: formatAddress(context, reaction.reactor), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Text(stringResource(R.string.msg_reaction_origin), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+    }
+}

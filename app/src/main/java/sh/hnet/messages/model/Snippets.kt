@@ -2,7 +2,7 @@ package sh.hnet.messages.model
 
 /**
  * The list row's second line (SPEC §5.2.1): a state when the newest message is in one, else who wrote
- * and the beginning of what. Drafts, scheduled messages, reactions and one-time codes join it with
+ * and the beginning of what, or a reaction. Scheduled messages and one-time codes join it with
  * their stages.
  */
 sealed interface Snippet {
@@ -21,6 +21,9 @@ sealed interface Snippet {
      * @param attachment The first attachment's kind when the message has one: its icon, and its name when there is no [text]
      */
     data class Content(val who: Who, val text: String, val attachment: AttachmentKind?) : Snippet
+
+    /** A reaction sent as text (SPEC §5.3.5): "Reaction ❤️ to “…”", or its removal; [who] as [Content]'s. Read from the newest message alone (its quote isn't looked up here). */
+    data class Reacted(val who: Who, val emoji: String?, val quote: String, val removed: Boolean) : Snippet
 }
 
 sealed interface Who {
@@ -44,6 +47,9 @@ object Snippets {
             message.own -> Who.You
             group && message.sender != null -> Who.Member(message.sender)
             else -> Who.Nobody
+        }
+        if (!message.own && message.attachments.isEmpty() && message.subject == null) {
+            Reactions.parse(message.text)?.let { return Snippet.Reacted(who, it.emoji, oneLine(it.quote), it.removed) }
         }
         val text = oneLine(message.text).ifEmpty { oneLine(message.subject.orEmpty()) }
         return Snippet.Content(who, text, message.attachments.firstOrNull()?.kind)

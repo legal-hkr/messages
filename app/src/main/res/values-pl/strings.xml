@@ -378,6 +378,10 @@
     <string name="title_send_to">Wyślij do</string>
     <string name="label_shared_files">Pliki (%1$d)</string>
     <string name="tooltip_forward">Przekaż</string>
+    <string name="title_reactions">Reakcje</string>
+    <string name="msg_reaction_origin">Wiadomość z iPhone’a lub Wiadomości Google, pokazana jako reakcja.</string>
+    <string name="label_snippet_reaction">Reakcja %1$s na „%2$s”</string>
+    <string name="label_snippet_reaction_removed">Usunięto reakcję na „%1$s”</string>
     <string name="label_rule_line">Reguła: %1$s</string>
     <string name="label_rule_reason_unknown">nieznani nadawcy</string>
     <string name="label_rule_reason_names">nadawcy z nazwą</string>

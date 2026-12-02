@@ -1,5 +1,7 @@
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.model.Reactions
+import sh.hnet.messages.model.Reaction
 import androidx.core.net.toUri
 import sh.hnet.messages.share.SharedItem
 import android.app.Application
@@ -104,6 +106,12 @@ data class ConversationState(
     val more: Boolean = false,
     val messageCount: Int = 0,
     val simNames: Map<Int, String> = emptyMap(),
+    /** Reactions sent as text, on the messages they name (SPEC §5.3.5), by message key. */
+    val reactions: Map<String, List<Reaction>> = emptyMap(),
+    /** Every reaction message taken for a message (deleted with it), by its key. */
+    val consumed: Map<String, List<String>> = emptyMap(),
+    /** A reaction message's key to the message it names (a search result opening it goes there). */
+    val reactionTargets: Map<String, String> = emptyMap(),
 ) {
     val group: Boolean get() = addresses.size > 1
 
@@ -465,7 +473,10 @@ class ConversationViewModel(application: Application, threadId: Long, private va
         val people = addresses.mapNotNull { address -> app.people.of(address)?.let { address to it } }.toMap()
         val page = app.store.messages(threadId, limit, addresses.size > 1)
         if (visible.value && page.messages.any { it.box == Box.INBOX && !it.read }) markRead()
-        val shown = if (hidden.isEmpty()) page.messages else page.messages.filter { it.key !in hidden }
+        val kept = if (hidden.isEmpty()) page.messages else page.messages.filter { it.key !in hidden }
+        // Reactions sent as text go onto the messages they name, not into the list (SPEC §5.3.5)
+        val applied = Reactions.apply(kept, addresses.singleOrNull())
+        val shown = applied.messages
         val twoSims = sims.size >= 2
         val items = ConversationLayout.items(shown, ZoneId.systemDefault(), addresses.size > 1, twoSims)
         val simNames = if (!twoSims) {
@@ -475,7 +486,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
                 (sims.firstOrNull { it.subId == id } ?: Sims.seen(app, id))?.let { id to it.name }
             }.toMap()
         }
-        ConversationState(true, addresses, people, items, page.more, page.messages.size, simNames).also { last = it }
+        ConversationState(true, addresses, people, items, page.more, page.messages.size, simNames, applied.reactions, applied.consumed, applied.targets).also { last = it }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

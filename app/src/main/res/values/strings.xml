@@ -377,6 +377,10 @@
     <string name="title_send_to">Send to</string>
     <string name="label_shared_files">Files (%1$d)</string>
     <string name="tooltip_forward">Forward</string>
+    <string name="title_reactions">Reactions</string>
+    <string name="msg_reaction_origin">A message from an iPhone or Google Messages, shown as a reaction.</string>
+    <string name="label_snippet_reaction">Reacted %1$s to “%2$s”</string>
+    <string name="label_snippet_reaction_removed">Reaction removed from “%1$s”</string>
     <string name="label_rule_line">Rule: %1$s</string>
     <string name="label_rule_reason_unknown">unknown senders</string>
     <string name="label_rule_reason_names">sender names</string>

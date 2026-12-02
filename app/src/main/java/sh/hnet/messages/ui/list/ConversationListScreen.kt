@@ -778,6 +778,14 @@ private fun SnippetLine(row: ConversationRow, unread: Boolean) {
             }
             SnippetText(text, color, weight, snippet.attachment?.icon())
         }
+        is Snippet.Reacted -> {
+            val body = if (snippet.removed || snippet.emoji == null) stringResource(R.string.label_snippet_reaction_removed, snippet.quote) else stringResource(R.string.label_snippet_reaction, snippet.emoji, snippet.quote)
+            val text = when (val who = snippet.who) {
+                is Who.Member -> stringResource(R.string.label_sender_prefix, row.member ?: who.address, body)
+                else -> body
+            }
+            SnippetText(text, color, weight)
+        }
     }
 }
 

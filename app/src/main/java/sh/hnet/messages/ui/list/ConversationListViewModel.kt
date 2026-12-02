@@ -126,7 +126,9 @@ class ConversationListViewModel(application: Application, private val folder: Li
         val rows = app.store.conversations().map { conversation ->
             val people = conversation.addresses.mapNotNull { address -> app.people.of(address)?.let { address to it } }.toMap()
             val snippet = Snippets.of(conversation.latest, conversation.group, drafts[conversation.threadId])
-            val member = (snippet as? Snippet.Content)?.who?.let { it as? Who.Member }?.address?.let { address ->
+            // A group member's first name, for a reaction's snippet too (review)
+            val who = (snippet as? Snippet.Content)?.who ?: (snippet as? Snippet.Reacted)?.who
+            val member = (who as? Who.Member)?.address?.let { address ->
                 (people[address] ?: app.people.of(address))?.let { it.given ?: it.name.substringBefore(' ') }
             }
             val sim = if (sims.size < 2) {

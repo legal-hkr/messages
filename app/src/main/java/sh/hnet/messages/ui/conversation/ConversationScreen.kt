@@ -289,6 +289,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     var viewing by remember { mutableStateOf<MediaPage?>(null) }
     // The viewer's Details and Show in conversation: their message, read in full when it is older than the pages shown
     var detailsKey by remember { mutableStateOf<String?>(null) }
+    // The Reactions sheet's message (SPEC §5.3.5)
+    var reactionsOf by remember { mutableStateOf<String?>(null) }
     var jump by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     // Opened at a search result (SPEC §5.9): the list goes to that message once read, and it pulses once (its bubble in the selected color for a moment)
     var pulse by remember { mutableStateOf<String?>(null) }
@@ -300,7 +302,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
         // Opened for the message's details (the viewer's Details on Media and files): its sheet once it is read
         if (atDetails) detailsKey = at
         jump = at to {
-            pulse = at
+            pulse = state.reactionTargets[at] ?: at
             scope.launch {
                 delay(PULSE_MS)
                 pulse = null
@@ -348,7 +350,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
         scope.launch { clipboard.setClipEntry(ClipEntry(copyClip(joinedText(chosen)))) }
     }
     val delete: (Set<String>) -> Unit = { keys ->
-        onDelete(keys, if (keys.size == 1) deletedOne else deletedMany.format(keys.size))
+        // A message's reactions go with it: left alone they would show as their texts ("Liked “…”")
+        // Every reaction message taken for it, replaced ones and removals too (review)
+        val withReactions = keys + keys.flatMap { key -> state.consumed[key].orEmpty() }
+        onDelete(withReactions, if (keys.size == 1) deletedOne else deletedMany.format(keys.size))
     }
     // The messages' list here, so the top bar can follow it: older messages above the view give the bar its scrolled color from the start (owner, 1 Dec 2026: a conversation opened at its newest – the list's start, as it is drawn from the bottom – showed the bar unscrolled until scrolled to the top and back, as M3's scroll behavior learns only from scrolling)
     val list = rememberLazyListState()
@@ -544,6 +549,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         jump = null
                     },
                     onMessageNumber = onMessageNumber,
+                    onReactions = { key -> reactionsOf = key },
                     top = if (unknown) {
                         { UnknownNumberCard(onBlock = block, onAddContact = { if (!Intents.addContact(context, single)) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) } }) }
                     } else {
@@ -696,6 +702,9 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     }
     }
 
+    // Gone meanwhile (the message or its reactions deleted): closed
+    LaunchedEffect(reactionsOf, state.reactions) { if (reactionsOf != null && state.reactions[reactionsOf].isNullOrEmpty()) reactionsOf = null }
+    reactionsOf?.let { key -> state.reactions[key]?.takeIf { it.isNotEmpty() }?.let { list -> ReactionsSheet(list, state.people, lastFirst, onDismiss = { reactionsOf = null }) } }
     details?.let { message ->
         MessageDetailsSheet(
             message,
@@ -751,6 +760,7 @@ private fun Messages(
     onTap: (Message) -> Boolean,
     onLongPress: (Message) -> Unit,
     top: (@Composable () -> Unit)? = null,
+    onReactions: (String) -> Unit = {},
 ) {
     // Newest first in a list drawn from the bottom: the conversation opens at its newest message and stays anchored there
     val rows = remember(state.items) { state.items.asReversed() }
@@ -778,7 +788,8 @@ private fun Messages(
     }
     // The viewer's Show in conversation: the list goes to the message (all of it read first when it is older than the pages shown), shows its meta line, and once laid out there the viewer flies back into it
     LaunchedEffect(jumpTo, rows) {
-        val key = jumpTo ?: return@LaunchedEffect
+        // A reaction (a search result) opens the message it is on
+        val key = jumpTo?.let { state.reactionTargets[it] ?: it } ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.key == key }
         if (index < 0) {
             // Gone meanwhile: the viewer just closes
@@ -815,6 +826,8 @@ private fun Messages(
                         onLongPress = { onLongPress(item.message) },
                         onMessageNumber = onMessageNumber,
                         modifier = Modifier.animateItem(),
+                        reactions = state.reactions[item.key].orEmpty(),
+                        onReactions = { onReactions(item.key) },
                     )
                 }
             }

@@ -2,6 +2,14 @@
 
 package sh.hnet.messages.ui.conversation
 
+import androidx.compose.ui.platform.LocalDensity
+import sh.hnet.messages.model.Reaction
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import sh.hnet.messages.ui.components.formatCount
 import android.content.ClipData
 import android.net.Uri
 import android.text.format.Formatter
@@ -129,6 +137,8 @@ fun BubbleRow(
     onLongPress: () -> Unit,
     onMessageNumber: (String) -> Unit,
     modifier: Modifier = Modifier,
+    reactions: List<Reaction> = emptyList(),
+    onReactions: () -> Unit = {},
 ) {
     val message = item.message
     val own = message.own
@@ -147,13 +157,23 @@ fun BubbleRow(
                 modifier = Modifier.padding(start = LANE + 14.dp, bottom = 2.dp),
             )
         }
-        Row(verticalAlignment = Alignment.Bottom) {
+        // The reactions' chip hangs 12 dp below the bubble (more with larger fonts): the row keeps that room, so the avatar stays by its bubble (review)
+        val chipRoom = if (reactions.isEmpty()) 0.dp else 12.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(bottom = chipRoom)) {
             if (lane) {
                 Box(Modifier.width(LANE)) {
                     if (item.position.endsGroup) AddressAvatar(message.sender.orEmpty(), sender, 32.dp)
                 }
             }
-            Bubble(message, item.position, maxWidth, selected, onTap, onLongPress, onMessageNumber)
+            if (reactions.isEmpty()) {
+                Bubble(message, item.position, maxWidth, selected, onTap, onLongPress, onMessageNumber)
+            } else {
+                // The reactions' chip over the bubble's bottom edge at its far side (SPEC §4.1); the bubble at its own side when the chip is wider (review)
+                Box(contentAlignment = if (own) Alignment.TopEnd else Alignment.TopStart) {
+                    Bubble(message, item.position, maxWidth, selected, onTap, onLongPress, onMessageNumber)
+                    ReactionChip(reactions, onReactions, Modifier.align(if (own) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (own) (-4).dp else 4.dp, y = 12.dp))
+                }
+            }
         }
         if (item.position.endsGroup || revealed || stillWaiting) {
             // The state line that says "Tap to …" takes the tap as the bubble does (owner, 1 Dec 2026: an MMS of a picture alone had nowhere to tap, its picture opens the viewer); SMS and MMS alike
@@ -454,4 +474,25 @@ private fun MetaLine(message: Message, stillWaiting: Boolean, modifier: Modifier
 @Composable
 private fun StateIcon(@DrawableRes icon: Int, description: String?, tint: Color) {
     Icon(painterResource(icon), contentDescription = description, tint = tint, modifier = Modifier.size(14.dp))
+}
+
+/**
+ * The reactions on a bubble (SPEC §4.1, §5.3.5): a 24 dp pill on surfaceContainerHighest with a 2 dp ring of the surface, one emoji per kind and the count when more than one person reacted; a tap opens the Reactions sheet.
+ */
+@Composable
+private fun ReactionChip(reactions: List<Reaction>, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val kinds = reactions.map { it.emoji }.distinct()
+    val people = reactions.map { it.reactor }.distinct().size
+    val description = stringResource(R.string.title_reactions)
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+        modifier = modifier.heightIn(min = 24.dp).clip(CircleShape).clickable(onClickLabel = description, onClick = onClick).semantics { contentDescription = "$description: ${kinds.joinToString(" ")}" },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+            Text(kinds.joinToString(""), fontSize = 14.sp, lineHeight = 18.sp)
+            if (people > 1) Text(formatCount(people), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
