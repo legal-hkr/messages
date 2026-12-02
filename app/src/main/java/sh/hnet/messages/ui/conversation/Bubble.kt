@@ -477,7 +477,7 @@ private fun StateIcon(@DrawableRes icon: Int, description: String?, tint: Color)
 }
 
 /**
- * The reactions on a bubble (SPEC §4.1, §5.3.5): a 24 dp pill on surfaceContainerHighest with a 2 dp ring of the surface, one emoji per kind and the count when more than one person reacted; a tap opens the Reactions sheet.
+ * The reactions on a bubble (SPEC §4.1, §5.3.5): a 24 dp pill on surfaceContainerHighest without SPEC's 2 dp ring of the surface (owner, 2 Dec 2026: it read as an outline), one emoji per kind and the count when more than one person reacted; a tap opens the Reactions sheet.
  */
 @Composable
 private fun ReactionChip(reactions: List<Reaction>, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -487,7 +487,6 @@ private fun ReactionChip(reactions: List<Reaction>, onClick: () -> Unit, modifie
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
         modifier = modifier.heightIn(min = 24.dp).clip(CircleShape).clickable(onClickLabel = description, onClick = onClick).semantics { contentDescription = "$description: ${kinds.joinToString(" ")}" },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {

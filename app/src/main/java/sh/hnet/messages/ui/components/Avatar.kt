@@ -20,11 +20,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -35,7 +30,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -147,7 +141,7 @@ private fun SignAvatar(@DrawableRes icon: Int, fill: Color, tint: Color, size: D
 }
 
 /**
- * A conversation's avatar: its one participant's, or for a group the first two members' at two thirds of the size, top-start and bottom-end; the bottom-end one over the other, which has a 2 dp gap cut out around it – the row's own background shows through, whatever it is (owner, 1 Dec 2026: SPEC §5.1's ring in the surface color showed as an outline on pinned and selected rows, unlike the rest of the interface).
+ * A conversation's avatar: its one participant's, or for a group the first two members' at two thirds of the size, top-start and bottom-end, the bottom-end one simply over the other (owner, 1–2 Dec 2026: no ring in the surface color, then no gap either – both read as an outline, unlike the rest of the interface).
  *
  * @param people The participants' contacts by address (absent: none)
  */
@@ -161,24 +155,7 @@ fun ConversationAvatar(addresses: List<String>, people: Map<String, Person>, siz
     val small = size * 2 / 3
     Box(modifier.size(size)) {
         val (under, over) = addresses.take(2)
-        AddressAvatar(
-            under,
-            people[under],
-            small,
-            Modifier.align(Alignment.TopStart)
-                // Its own layer, so clearing cuts only this avatar, not what lies under it
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    // The other avatar's circle and the gap, in this one's coordinates: it stands (size − small) further right and down
-                    val radius = small.toPx() / 2
-                    val shift = (size - small).toPx()
-                    drawCircle(Color.Black, radius = radius + GROUP_GAP.toPx(), center = Offset(shift + radius, shift + radius), blendMode = BlendMode.Clear)
-                },
-        )
+        AddressAvatar(under, people[under], small, Modifier.align(Alignment.TopStart))
         AddressAvatar(over, people[over], small, Modifier.align(Alignment.BottomEnd))
     }
 }
-
-/** The gap between a group's two avatars. */
-private val GROUP_GAP = 2.dp
