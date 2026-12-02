@@ -49,4 +49,4 @@ sealed interface Screen : NavKey {
 /**
  * A conversation an intent asked for (a notification, `sms:` links, Dialer's and Contacts' Message), by its thread or its addresses (the thread is found or made off the main thread), with a link's text ([body]) for the composer, never sent by itself. [id] tells requests apart, also across a recreated activity or process (the time it came, in nanoseconds since boot).
  */
-data class OpenRequest(val id: Long, val threadId: Long? = null, val addresses: List<String> = emptyList(), val body: String? = null, val share: Shared? = null)
+data class OpenRequest(val id: Long, val threadId: Long? = null, val addresses: List<String> = emptyList(), val body: String? = null, val share: Shared? = null, val page: String? = null, val forward: Shared? = null)

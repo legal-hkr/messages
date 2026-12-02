@@ -156,7 +156,7 @@ import sh.hnet.messages.ui.viewer.ViewerHost
  * @param onDelete Deletes messages (keys) with Undo; the shell's snackbar says [String]
  */
 @Composable
-fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onSearch: () -> Unit = {}, onMedia: () -> Unit = {}, onForward: (Shared) -> Unit = {}, at: String? = null, atDetails: Boolean = false) {
+fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onSearch: () -> Unit = {}, onMedia: () -> Unit = {}, onForward: (Shared) -> Unit = {}, at: String? = null, atDetails: Boolean = false, inBubble: Boolean = false) {
     val state by model.state.collectAsStateWithLifecycle()
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
@@ -289,6 +289,12 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     var viewing by remember { mutableStateOf<MediaPage?>(null) }
     // The viewer's Details and Show in conversation: their message, read in full when it is older than the pages shown
     var detailsKey by remember { mutableStateOf<String?>(null) }
+    // Whether the system lets this conversation bubble now: read on every return (the user sets it in the system's settings)
+    var bubbleAllowed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        bubbleAllowed = !inBubble && MessageNotifications.canBubble(context, model.threadNow())
+        onPauseOrDispose { }
+    }
     // The Reactions sheet's message (SPEC §5.3.5)
     var reactionsOf by remember { mutableStateOf<String?>(null) }
     var jump by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -419,7 +425,11 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
             )
         } else {
             TopAppBar(
-                navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack) },
+                // In a bubble (SPEC §5.12): Open in the app instead of Back – the other pages are the app's
+                navigationIcon = {
+                    if (inBubble) TooltipIconButton(R.drawable.ic_open_in_new, stringResource(R.string.content_description_open_in_app), onBack)
+                    else TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack)
+                },
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -459,6 +469,20 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                             },
                             onMute = model::mute,
                             onNotifications = { runCatching { context.startActivity(conversationNotificationSettings(context, model.threadNow())) } },
+                            // Show as bubble: at once when the system lets this conversation bubble, else its settings – the app's bubbles off, or this conversation not chosen
+                            // Show as bubble only where it works at once (owner, 2 Dec 2026): otherwise a conversation becomes a bubble the Android way, by the bubble button of its notification
+                            onBubble = if (inBubble || !bubbleAllowed || !state.canWrite || flags?.caught == true) null else ({
+                                val thread = model.threadNow()
+                                scope.launch {
+                                    model.showAsBubble()
+                                    // The system may still not bubble it (a conversation set not to, a device without bubbles): seen after a moment, then the conversation's settings instead of a hidden notification (review)
+                                    delay(BUBBLE_CHECK_MS)
+                                    if (!MessageNotifications.bubbled(context, thread)) {
+                                        MessageNotifications.cancelConversation(context, thread, keepBubble = false)
+                                        runCatching { context.startActivity(conversationNotificationSettings(context, thread)) }
+                                    }
+                                }
+                            }),
                             block = blockTargets?.label(),
                             onBlock = block,
                             onDelete = {
@@ -976,17 +1000,18 @@ private val FAB_MENU_INSET = 16.dp
  * The conversation's menu (SPEC §5.3.1, board 03), in the family's groups: Details; Archive or Unarchive, Mute (its times) or Unmute, Notification settings (the system's page for this conversation); Delete conversation in the error color. Search in this conversation and Media and files join with their parts, Block with blocking.
  */
 @Composable
-private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onSearch: () -> Unit, onMedia: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, block: Int?, onBlock: () -> Unit, onDelete: () -> Unit) {
+private fun ConversationMenu(flags: ConversationFlags?, archived: Boolean, onDetails: () -> Unit, onSearch: () -> Unit, onMedia: () -> Unit, onArchive: (Boolean) -> Unit, onMute: (MuteFor?) -> Unit, onNotifications: () -> Unit, onBubble: (() -> Unit)?, block: Int?, onBlock: () -> Unit, onDelete: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var muting by remember { mutableStateOf(false) }
     val muted = flags?.muted() == true
     class Item(@param:DrawableRes val icon: Int, @param:StringRes val label: Int, val error: Boolean = false, val action: () -> Unit)
     val groups = listOf(
         listOf(Item(R.drawable.ic_info, R.string.title_details, action = onDetails), Item(R.drawable.ic_search, R.string.menu_search_conversation, action = onSearch), Item(R.drawable.ic_photo_library, R.string.menu_media, action = onMedia)),
-        listOf(
+        listOfNotNull(
             Item(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive, if (archived) R.string.tooltip_unarchive else R.string.tooltip_archive) { onArchive(!archived) },
             Item(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, if (muted) R.string.tooltip_unmute else R.string.tooltip_mute) { if (muted) onMute(null) else muting = true },
             Item(R.drawable.ic_open_in_new, R.string.label_notifications, action = onNotifications),
+            onBubble?.let { Item(R.drawable.ic_bubble, R.string.menu_show_as_bubble, action = it) },
         ),
         // Block or Unblock, then Delete in the error color (as Dialer's details)
         listOfNotNull(block?.let { Item(R.drawable.ic_block, it, action = onBlock) }, Item(R.drawable.ic_delete, R.string.menu_delete_conversation, error = true, action = onDelete)),
@@ -1028,3 +1053,6 @@ fun conversationNotificationSettings(context: android.content.Context, threadId:
 
 /** How long a message opened from a search shows in the selected color. */
 private const val PULSE_MS = 600L
+
+/** How long after Show as bubble the system has shown it, if it does. */
+private const val BUBBLE_CHECK_MS = 1_500L

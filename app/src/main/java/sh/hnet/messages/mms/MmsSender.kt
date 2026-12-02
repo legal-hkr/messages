@@ -266,7 +266,7 @@ class MmsSender(private val app: MessagesApplication) {
         ends.tryEmit(id to null)
         if (!writer.moveOutgoing(id, Telephony.Mms.MESSAGE_BOX_OUTBOX, Telephony.Mms.MESSAGE_BOX_FAILED)) return
         val threadId = writer.outgoingRow(id)?.threadId ?: return
-        if (app.visibleThread.value != threadId) {
+        if (!app.isVisible(threadId)) {
             val address = app.store.participants(threadId).firstOrNull() ?: return
             MessageNotifications.showNotSent(app, app.people, threadId, address)
         }

@@ -1,5 +1,6 @@
 package sh.hnet.messages
 
+import kotlinx.serialization.json.Json
 import android.content.pm.ShortcutManager
 import android.content.ContentResolver
 import sh.hnet.messages.share.SharedItem
@@ -36,7 +37,11 @@ class MainActivity : ComponentActivity() {
         val serial = SystemClock.elapsedRealtimeNanos()
         request.value = when (intent.action) {
             // Only through the app's own non-exported entry: no other app opens (and so marks read) a conversation by its thread
-            ACTION_OPEN_CONVERSATION -> intent.takeIf { it.component?.className == CONVERSATION_ENTRY }?.getLongExtra(EXTRA_THREAD_ID, -1L)?.takeIf { it > 0 }?.let { OpenRequest(serial, threadId = it) }
+            // A bubble's Open in the app may name a page over the conversation, or a message to forward
+            ACTION_OPEN_CONVERSATION -> intent.takeIf { it.component?.className == CONVERSATION_ENTRY }?.getLongExtra(EXTRA_THREAD_ID, -1L)?.takeIf { it > 0 }?.let { thread ->
+                val forward = intent.getStringExtra(EXTRA_FORWARD)?.let { runCatching { Json.decodeFromString<Shared>(it) }.getOrNull() }
+                OpenRequest(serial, threadId = thread, page = intent.getStringExtra(EXTRA_PAGE)?.takeIf { it in PAGES }, forward = forward)
+            }
             Intent.ACTION_SENDTO, Intent.ACTION_VIEW -> recipients(intent)?.let { OpenRequest(serial, addresses = it, body = body(intent)) }
             // Shared from another app (SPEC §5.16): to "Send to", or straight to a conversation picked in the system's sheet (direct share: its shortcut "thread:<id>")
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> shared(intent)?.let { shared ->
@@ -112,6 +117,15 @@ class MainActivity : ComponentActivity() {
         /** Open a conversation by its thread ([EXTRA_THREAD_ID]): the app's own notifications, through [CONVERSATION_ENTRY]. */
         const val ACTION_OPEN_CONVERSATION = "sh.hnet.messages.action.OPEN_CONVERSATION"
         const val EXTRA_THREAD_ID = "sh.hnet.messages.extra.THREAD_ID"
+
+        /** A page over the conversation ([PAGE_DETAILS] …), and a message to forward (a `Shared` as JSON): from a bubble, through [CONVERSATION_ENTRY] only. */
+        const val EXTRA_PAGE = "sh.hnet.messages.extra.PAGE"
+        const val EXTRA_FORWARD = "sh.hnet.messages.extra.FORWARD"
+        const val PAGE_DETAILS = "details"
+        const val PAGE_SEARCH = "search"
+        const val PAGE_MEDIA = "media"
+        const val PAGE_SENDING = "sending"
+        private val PAGES = setOf(PAGE_DETAILS, PAGE_SEARCH, PAGE_MEDIA, PAGE_SENDING)
 
         /** The non-exported alias of this activity that the notifications open (the manifest's activity-alias). */
         const val CONVERSATION_ENTRY = "sh.hnet.messages.ConversationEntry"

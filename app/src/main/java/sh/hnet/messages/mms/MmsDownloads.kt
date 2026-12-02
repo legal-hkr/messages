@@ -190,7 +190,7 @@ class MmsDownloads(private val app: MessagesApplication) {
                 app.meta.delete(key(id))
                 acknowledge(row, conf, auto)
                 // The notification row's own notification gives way to the message's
-                if (row.threadId != threadId) MessageNotifications.cancelConversation(app, row.threadId)
+                if (row.threadId != threadId) MessageNotifications.cancelConversation(app, row.threadId, keepBubble = false)
                 if (row.threadId != threadId) {
                     // Moved to a group (a notification names only the sender, so a rule took it for one-to-one; review): the catch goes with it when nothing else is left there
                     if (notifiedFrom.isNotEmpty() && !app.store.hasMessages(row.threadId)) app.screener.release(Conversations.key(notifiedFrom))
@@ -343,7 +343,7 @@ class MmsDownloads(private val app: MessagesApplication) {
     }
 
     private suspend fun notify(threadId: Long, alert: Boolean) {
-        if (app.visibleThread.value == threadId || MessageNotifications.muted(app, threadId)) return
+        if (app.isVisible(threadId) || MessageNotifications.muted(app, threadId)) return
         try {
             val colors = app.preferences.display.first().avatarColors
             MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = alert)

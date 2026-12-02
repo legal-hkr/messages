@@ -382,6 +382,8 @@
     <string name="msg_reaction_origin">Wiadomość z iPhone’a lub Wiadomości Google, pokazana jako reakcja.</string>
     <string name="label_snippet_reaction">Reakcja %1$s na „%2$s”</string>
     <string name="label_snippet_reaction_removed">Usunięto reakcję na „%1$s”</string>
+    <string name="menu_show_as_bubble">Pokaż jako dymek</string>
+    <string name="content_description_open_in_app">Otwórz w aplikacji</string>
     <string name="label_rule_line">Reguła: %1$s</string>
     <string name="label_rule_reason_unknown">nieznani nadawcy</string>
     <string name="label_rule_reason_names">nadawcy z nazwą</string>

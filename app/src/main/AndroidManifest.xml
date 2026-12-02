@@ -113,6 +113,15 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- A conversation as a bubble (SPEC §5.12): embedded in the system's bubble, one document per conversation -->
+        <activity
+            android:name=".ui.bubble.BubbleActivity"
+            android:allowEmbedded="true"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- The notifications' way into a conversation: not exported, so no other app opens one by its thread -->
         <activity-alias
             android:name=".ConversationEntry"

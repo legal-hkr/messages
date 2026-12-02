@@ -2,6 +2,8 @@
 
 package sh.hnet.messages.ui
 
+import sh.hnet.messages.MainActivity
+import sh.hnet.messages.ui.components.rememberDeleteWithUndo
 import sh.hnet.messages.data.DeleteQueue
 import sh.hnet.messages.data.Conversations
 import sh.hnet.messages.model.Addresses
@@ -54,7 +56,6 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -145,6 +146,14 @@ fun MessagesApp(request: OpenRequest?) {
         val body = current.body?.takeIf { it.isNotBlank() }
         if (body != null) app.pendingBodies.update { it + (current.id to body) }
         openConversation(stack, threadId, if (body != null) current.id else 0)
+        // From a bubble: the page asked for over the conversation, or Send to with a message to forward
+        when (current.page) {
+            MainActivity.PAGE_DETAILS -> stack.add(Screen.Details(threadId))
+            MainActivity.PAGE_SEARCH -> stack.add(Screen.Search(threadId))
+            MainActivity.PAGE_MEDIA -> stack.add(Screen.Media(threadId))
+            MainActivity.PAGE_SENDING -> stack.add(Screen.SettingsSending)
+        }
+        current.forward?.let { stack.add(Screen.ShareTo(it)) }
     }
 
     // After an update, once: "Updated to x.y.z" with What's new (as ComfyChair); not over the wizard (the family's snackbar decision)
@@ -176,29 +185,7 @@ fun MessagesApp(request: OpenRequest?) {
     val shift = with(LocalDensity.current) { 30.dp.roundToPx() }
     val undo = stringResource(R.string.button_undo)
     /** Messages deleted with Undo (SPEC §2.6, as Contacts' delete): gone from the conversation at once, from the provider when the snackbar goes. */
-    val deleteWithUndo: (Set<String>, String) -> Unit = { keys, message ->
-        app.deletes.delete(keys)
-        scope.launch {
-            snackbars.currentSnackbarData?.dismiss()
-            // Carried out elsewhere meanwhile (the app left the screen, another delete): Undo has nothing left to offer
-            val watch = launch {
-                app.deletes.waiting.first { it != keys }
-                snackbars.currentSnackbarData?.dismiss()
-            }
-            val result = try {
-                snackbars.showSnackbar(message, actionLabel = undo, duration = SnackbarDuration.Short)
-            } catch (e: CancellationException) {
-                // The screen went (recreated, closed) with the snackbar: no Undo any more, so the delete is carried out
-                if (app.deletes.waiting.value == keys) app.deletes.commit()
-                throw e
-            } finally {
-                watch.cancel()
-            }
-            if (app.deletes.waiting.value == keys) {
-                if (result == SnackbarResult.ActionPerformed) app.deletes.undo() else app.deletes.commit()
-            }
-        }
-    }
+    val deleteWithUndo = rememberDeleteWithUndo(snackbars, scope)
     // One at a time: a second tap while the thread is looked up (a double tap on a result) is ignored
     var opening by remember { mutableStateOf<Job?>(null) }
     val messageNumber: (String) -> Unit = { number ->

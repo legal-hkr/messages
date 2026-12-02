@@ -219,6 +219,8 @@ class ConversationViewModel(application: Application, threadId: Long, private va
     init {
         viewModelScope.launch {
             val draft = withContext(Dispatchers.IO) { runCatching { app.drafts.get(threadId) }.getOrNull() }
+            draftStamp = draft?.updatedAt ?: 0L
+            draftLoaded = true
             if (draft != null) {
                 if (known.isEmpty()) known = draft.recipients
                 // Typed meanwhile: what was typed wins
@@ -547,7 +549,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             val sent = app.sender.send(address, text, subId)
             if (sent != null && sent != thread.value) {
                 thread.value = sent
-                if (visible.value) app.visibleThread.value = sent
+                withContext(Dispatchers.Main) { if (visible.value) claim(sent) }
             }
         }
     }
@@ -608,7 +610,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             // The conversation follows a new thread first, so a draft of what came back is saved where it now is
             if (threadId != null && threadId != thread.value) {
                 thread.value = threadId
-                if (visible.value) app.visibleThread.value = threadId
+                if (visible.value) claim(threadId)
             }
             if (keptText.isNotEmpty() || keptSubject != null || kept.isNotEmpty()) {
                 notes.tryEmit(ComposerNote.NOT_SAVED)
@@ -646,6 +648,17 @@ class ConversationViewModel(application: Application, threadId: Long, private va
         val addresses = state.value.addresses.takeIf { it.isNotEmpty() } ?: return {}
         val latest = newest(state.value).takeIf { it > 0 } ?: System.currentTimeMillis()
         return FlagsUndo.change(app, listOf(Conversations.key(addresses))) { _, flags -> if (on) flags.copy(archivedAt = latest, pinned = false) else flags.copy(archivedAt = null) }
+    }
+
+    /** Show as bubble (SPEC §5.12): the conversation's notification posted with its bubble opened, the notification itself hidden. */
+    suspend fun showAsBubble() {
+        val threadId = thread.value
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val colors = app.preferences.display.first().avatarColors
+                MessageNotifications.showConversation(app, app.store, app.people, threadId, colors, alert = false, expandBubble = true)
+            }.onFailure { Log.w(TAG, "Couldn't show the conversation as a bubble: ${it.javaClass.simpleName}") }
+        }
     }
 
     /** "Not spam" (SPEC §5.11): out of the Blocked folder to the list, the rules never applying to it again. Returns its Undo. */
@@ -910,7 +923,9 @@ class ConversationViewModel(application: Application, threadId: Long, private va
         }
         visible.value = on
         if (on) {
-            app.visibleThread.value = thread.value
+            claim(thread.value)
+            // Another screen of the same conversation (the app, a bubble) may have saved its draft meanwhile: that one, rather than this one's old text (review)
+            reloadDraft()
             markRead()
             MessageNotifications.cancelNotSent(app, thread.value)
         }
@@ -938,16 +953,53 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             runCatching {
                 if (text.isBlank() && subjectText.isNullOrBlank() && attached.isEmpty()) {
                     app.drafts.delete(threadId)
+                    draftStamp = 0L
                 } else {
-                    app.drafts.put(Draft.of(threadId, text, recipients, subjectText, if (attached.isEmpty()) "" else Json.encodeToString(attached)))
+                    val draft = Draft.of(threadId, text, recipients, subjectText, if (attached.isEmpty()) "" else Json.encodeToString(attached))
+                    app.drafts.put(draft)
+                    draftStamp = draft.updatedAt
                 }
             }
         }
     }
 
+    /** The thread this screen says it shows, while it is resumed. */
+    private var claimed: Long? = null
+
+    /** This screen shows [threadId] now (one count of the app's: the app and a bubble may show it at once). */
+    private fun claim(threadId: Long) {
+        if (claimed == threadId) return
+        claimed?.let(app::hiding)
+        app.showing(threadId)
+        claimed = threadId
+    }
+
     /** Only the screen that said it is visible takes it back: Details shares the thread but never shows its messages. */
     private fun release() {
-        if (visible.value && app.visibleThread.value == thread.value) app.visibleThread.value = null
+        claimed?.let(app::hiding)
+        claimed = null
+    }
+
+    /** When the stored draft was last loaded or saved here: another screen's save since shows as a different time. */
+    @Volatile
+    private var draftStamp: Long = 0L
+
+    /** Whether the first draft read is done (until then the load in `init` owns the field). */
+    @Volatile
+    private var draftLoaded = false
+
+    /** The stored draft, when another screen of this conversation changed it since this one last loaded or saved it: its text, subject and attachments in place of this one's. */
+    private fun reloadDraft() {
+        if (!draftLoaded) return
+        val threadId = thread.value
+        viewModelScope.launch {
+            val draft = withContext(Dispatchers.IO) { runCatching { app.drafts.get(threadId) }.getOrNull() }
+            if ((draft?.updatedAt ?: 0L) == draftStamp) return@launch
+            draftStamp = draft?.updatedAt ?: 0L
+            field.setTextAndPlaceCursorAtEnd(draft?.text.orEmpty())
+            subject.setTextAndPlaceCursorAtEnd(draft?.subject.orEmpty())
+            attachments.value = draft?.let { runCatching { Json.decodeFromString<List<OutgoingAttachment>>(it.attachments) }.getOrNull() }.orEmpty()
+        }
     }
 
     private fun markRead() {

@@ -91,7 +91,7 @@ class MessagesApplication : Application() {
     val blocked: BlockedNumbers by lazy { BlockedNumbers(this, appScope) }
 
     val deletes: DeleteQueue by lazy {
-        DeleteQueue(appScope, store, database, threadsDeleted = { ids -> ids.forEach { MessageNotifications.cancelConversation(this, it) } }) { ConversationShortcuts.prune(this, store) }
+        DeleteQueue(appScope, store, database, threadsDeleted = { ids -> ids.forEach { MessageNotifications.cancelConversation(this, it, keepBubble = false) } }) { ConversationShortcuts.prune(this, store) }
     }
 
     /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
@@ -100,8 +100,15 @@ class MessagesApplication : Application() {
     /** Shared content waiting for its conversation's composer, by the opening's token (`Screen.Conversation.delivery`): taken only by the conversation opened for it – not by another window's copy of the same conversation (review). */
     val pendingShares = MutableStateFlow<Map<Long, Shared>>(emptyMap())
 
-    /** The conversation on screen right now (resumed), whose new messages need no notification (SPEC §5.12); null when none is. */
-    val visibleThread = MutableStateFlow<Long?>(null)
+    /** The conversations on screen right now (resumed), each with how many screens show it – the app and a bubble may at once (review) –, whose new messages need no notification (SPEC §5.12). */
+    private val visibleThreads = HashMap<Long, Int>()
+
+    fun showing(threadId: Long) = synchronized(visibleThreads) { visibleThreads.merge(threadId, 1, Int::plus) }
+
+    fun hiding(threadId: Long) = synchronized(visibleThreads) { visibleThreads.computeIfPresent(threadId) { _, n -> (n - 1).takeIf { it > 0 } } }
+
+    /** Whether [threadId] is on a screen now (the app's or a bubble's). */
+    fun isVisible(threadId: Long): Boolean = synchronized(visibleThreads) { (visibleThreads[threadId] ?: 0) > 0 }
 
     /** How each try of a message ended (its id and the outcome), for a screen that waits on a retry it asked for. */
     val sendResults = MutableSharedFlow<Pair<Long, SendOutcome>>(extraBufferCapacity = 16)

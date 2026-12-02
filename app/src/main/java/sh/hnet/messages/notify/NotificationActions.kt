@@ -80,7 +80,7 @@ class NotificationActions : BroadcastReceiver() {
         }
         val at = System.currentTimeMillis()
         // The reply in the notification first (as the system expects after a reply), then read up to now (a message arriving meanwhile stays unread): it stays until dismissed. A thread made anew takes the notification over
-        if (sent != threadId) MessageNotifications.cancelConversation(app, threadId)
+        if (sent != threadId) MessageNotifications.cancelConversation(app, threadId, keepBubble = false)
         MessageNotifications.showConversation(app, app.store, app.people, sent, colors, alert = false, reply = text, replyBy = other?.let { app.getString(R.string.label_reply_with_sim, it.name) })
         app.store.markRead(sent, upTo = at)
     }

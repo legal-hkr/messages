@@ -69,7 +69,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     app.meta.put(MessageMeta("sms:$id", outcome.reason.name, outcome.code))
                     app.sendResults.tryEmit(id to outcome)
                     val row = app.store.smsRow(id) ?: return
-                    if (app.visibleThread.value != row.threadId) MessageNotifications.showNotSent(app, app.people, row.threadId, row.address)
+                    if (!app.isVisible(row.threadId)) MessageNotifications.showNotSent(app, app.people, row.threadId, row.address)
                 }
             }
         }

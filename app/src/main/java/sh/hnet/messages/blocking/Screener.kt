@@ -42,7 +42,7 @@ class Screener(private val app: MessagesApplication) {
                     // Unpinned: it leaves the list (and Not spam mustn't make a sixth pin)
                     app.database.flags().update(key) { it.copy(caughtBy = reason.encode(), caughtAt = now, pinned = false) }
                     // A notification posted before it was caught goes too
-                    MessageNotifications.cancelConversation(app, threadId)
+                    MessageNotifications.cancelConversation(app, threadId, keepBubble = false)
                 }
                 reason != null
             }

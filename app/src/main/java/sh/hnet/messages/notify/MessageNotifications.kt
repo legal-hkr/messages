@@ -1,5 +1,6 @@
 package sh.hnet.messages.notify
 
+import sh.hnet.messages.ui.bubble.BubbleActivity
 import sh.hnet.messages.data.Conversations
 import sh.hnet.messages.MessagesApplication
 import android.app.Notification
@@ -74,6 +75,10 @@ object MessageNotifications {
     /** How many of a conversation's unread messages the notification shows. */
     private const val SHOWN_MESSAGES = 8
 
+    /** A bubble's height when open, and its icon's size (the shortcut's adaptive icon). */
+    private const val BUBBLE_HEIGHT_DP = 600
+    private const val BUBBLE_ICON_PX = 216
+
     private const val AVATAR_DP = 56
 
     fun createChannels(context: Context) {
@@ -104,13 +109,16 @@ object MessageNotifications {
     /**
      * Posts (or replaces) [threadId]'s notification with its unread received messages, oldest first, as a conversation the system knows (its long-lived shortcut, pushed first; its locus); removes it when nothing is unread any more. Actions: Reply (one person who can be answered; sent as any message, the reply then shown in the notification) and Mark as read. [alert] false updates it silently; [reply] adds the user's reply after the messages (posted right after it was sent, before they are marked read).
      */
-    fun showConversation(context: Context, store: MessageStore, people: People, threadId: Long, manyColors: Boolean, alert: Boolean = true, reply: String? = null, replyBy: String? = null) {
+    fun showConversation(context: Context, store: MessageStore, people: People, threadId: Long, manyColors: Boolean, alert: Boolean = true, reply: String? = null, replyBy: String? = null, expandBubble: Boolean = false) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val participants = store.participants(threadId)
         val group = participants.size > 1
-        val unread = store.messages(threadId, SHOWN_MESSAGES * 4, group).messages.filter { it.box == Box.INBOX && !it.read }.takeLast(SHOWN_MESSAGES)
-        if (unread.isEmpty() && reply == null) {
-            manager.cancel(TAG_CONVERSATION, threadId.toInt())
+        val recent = store.messages(threadId, SHOWN_MESSAGES * 4, group).messages
+        // Shown as a bubble on request (the menu's Show as bubble): the newest messages, read or not, one's own too (a conversation of sent messages alone has something to show; review)
+        val unread = if (expandBubble) recent.filter { it.box == Box.INBOX || it.own }.takeLast(SHOWN_MESSAGES) else recent.filter { it.box == Box.INBOX && !it.read }.takeLast(SHOWN_MESSAGES)
+        if (unread.isEmpty() && reply == null && !expandBubble) {
+            // Nothing unread: the notification goes – but a bubble stays (it goes with its notification), its notification hidden
+            if (!quietBubble(context, threadId)) manager.cancel(TAG_CONVERSATION, threadId.toInt())
             return
         }
         val shortcut = ConversationShortcuts.push(context, store, people, threadId, manyColors)
@@ -130,9 +138,10 @@ object MessageNotifications {
             style.setConversationTitle(ConversationShortcuts.title(context, people, participants))
         }
         unread.forEach { message ->
-            val sender = message.sender ?: participants.firstOrNull() ?: ""
             val text = message.text.ifBlank { message.subject ?: context.getString(if (message.pending != null) R.string.label_mms_message else R.string.label_attachment) }
-            style.addMessage(Notification.MessagingStyle.Message(text, message.date, person(sender)))
+            // One's own: no sender (the style's user)
+            val by = if (message.own) null else person(message.sender ?: participants.firstOrNull() ?: "")
+            style.addMessage(Notification.MessagingStyle.Message(text, message.date, by))
         }
         // The user's own reply: no sender (the style's user)
         // [replyBy]: "You (with Orange)" when it went with another SIM than the conversation's
@@ -146,14 +155,66 @@ object MessageNotifications {
             .setOnlyAlertOnce(!alert || reply != null)
             .setShowWhen(true)
             .setWhen(unread.lastOrNull()?.date ?: System.currentTimeMillis())
-            .setNumber(unread.size)
+            // Read messages shown for a bubble count nothing on the launcher's badge (review)
+            .setNumber(if (expandBubble) 0 else unread.size)
         shortcut?.let { builder.setShortcutId(it).setLocusId(LocusId(it)) }
         // Silent also when posted anew (the old one dismissed, a new thread): the user's own reply never rings. The framework's way (NotificationCompat.setSilent's): a group that alerts only for its summary, which it never has
         if (!alert || reply != null) builder.setGroup(GROUP_SILENT).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         // Reply where a message can go: one person or a group, not a sender name (a group's reply is a group MMS, SPEC §5.6). It stays after a reply: more can follow
         if (participants.isNotEmpty() && participants.all { Addresses.canReply(it) }) builder.addAction(replyAction(context, threadId, participants.singleOrNull()))
-        if (unread.isNotEmpty()) builder.addAction(markReadAction(context, threadId))
+        if (unread.isNotEmpty() && !expandBubble) builder.addAction(markReadAction(context, threadId))
+        // A conversation that can be written to can be a bubble (SPEC §5.12; the system and the user decide whether it shows): the conversation in BubbleActivity; opened at once on the menu's request, its notification hidden then
+        if (shortcut != null && participants.isNotEmpty() && participants.all { Addresses.canReply(it) }) {
+            val icon = if (participants.size == 1) avatarBitmap(context, people.of(participants.first()), participants.first(), manyColors, BUBBLE_ICON_PX, adaptive = true) else signBitmap(context, R.drawable.ic_group, BUBBLE_ICON_PX, adaptive = true)
+            builder.setBubbleMetadata(
+                Notification.BubbleMetadata.Builder(BubbleActivity.pendingIntent(context, threadId), Icon.createWithAdaptiveBitmap(icon))
+                    .setDesiredHeight(BUBBLE_HEIGHT_DP)
+                    .setAutoExpandBubble(expandBubble)
+                    .setSuppressNotification(expandBubble)
+                    .build(),
+            )
+        }
         manager.notify(TAG_CONVERSATION, threadId.toInt(), builder.build())
+    }
+
+    /**
+     * Whether the system lets [threadId]'s conversation bubble now: bubbles on for the phone, and the app's set to every conversation, or to chosen ones with this one chosen (its conversation channel; one the system doesn't know yet – no conversation notification so far – has none and isn't chosen). Read, never changed: the user sets it.
+     */
+    fun canBubble(context: Context, threadId: Long): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areBubblesEnabled()) return false
+        return when (manager.bubblePreference) {
+            NotificationManager.BUBBLE_PREFERENCE_ALL -> true
+            NotificationManager.BUBBLE_PREFERENCE_SELECTED -> manager.getNotificationChannel(CHANNEL_MESSAGES, ConversationShortcuts.id(threadId))?.let { it.conversationId != null && it.canBubble() } == true
+            else -> false
+        }
+    }
+
+    /** Whether [threadId]'s conversation shows as a bubble now. */
+    fun bubbled(context: Context, threadId: Long): Boolean = context.getSystemService(NotificationManager::class.java).activeNotifications
+        .any { it.tag == TAG_CONVERSATION && it.id == threadId.toInt() && it.notification.flags and Notification.FLAG_BUBBLE != 0 }
+
+    /**
+     * Keeps a bubble when its conversation's notification would go (read, muted): the system removes a bubble with its notification, so the notification stays, hidden from the shade (`setSuppressNotification`), silent. False when the conversation isn't a bubble.
+     */
+    private fun quietBubble(context: Context, threadId: Long): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val active = manager.activeNotifications.firstOrNull { it.tag == TAG_CONVERSATION && it.id == threadId.toInt() } ?: return false
+        val notification = active.notification
+        if (notification.flags and Notification.FLAG_BUBBLE == 0) return false
+        val meta = notification.bubbleMetadata ?: return false
+        val intent = meta.intent ?: return false
+        val icon = meta.icon ?: return false
+        val quiet = Notification.BubbleMetadata.Builder(intent, icon).setDesiredHeight(BUBBLE_HEIGHT_DP).setSuppressNotification(true).build()
+        val rebuilt = Notification.Builder.recoverBuilder(context, notification)
+            .setBubbleMetadata(quiet)
+            .setOnlyAlertOnce(true)
+            .setGroup(GROUP_SILENT)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            .setNumber(0)
+            .build()
+        manager.notify(TAG_CONVERSATION, threadId.toInt(), rebuilt)
+        return true
     }
 
     /** Reply (SPEC §5.12): the text typed in the notification, sent by [NotificationActions]; semantic, so the system and wearables know it. */
@@ -176,14 +237,17 @@ object MessageNotifications {
             .build()
     }
 
-    fun cancelConversation(context: Context, threadId: Long) {
+    /** [threadId]'s notification goes; with [keepBubble] (read, muted) a bubble stays, its notification hidden. Without it (deleted, caught, moved) the bubble goes too. */
+    fun cancelConversation(context: Context, threadId: Long, keepBubble: Boolean = true) {
+        if (keepBubble && quietBubble(context, threadId)) return
         context.getSystemService(NotificationManager::class.java).cancel(TAG_CONVERSATION, threadId.toInt())
     }
 
     /** Every conversation's notification (Mark all as read); the others (not sent, flash) stay. */
     fun cancelAll(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.activeNotifications.filter { it.tag == TAG_CONVERSATION }.forEach { manager.cancel(it.tag, it.id) }
+        // Bubbles stay, their notifications hidden, as when one conversation is read (review)
+        manager.activeNotifications.filter { it.tag == TAG_CONVERSATION }.forEach { if (!quietBubble(context, it.id.toLong())) manager.cancel(it.tag, it.id) }
     }
 
     /**

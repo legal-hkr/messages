@@ -93,7 +93,7 @@ class SmsSender(private val app: MessagesApplication) {
                 app.store.setSmsStatus(id, Telephony.TextBasedSmsColumns.STATUS_NONE)
                 app.meta.put(MessageMeta("sms:$id", SendFailure.OTHER.name, null))
                 app.sendResults.tryEmit(id to SendOutcome.Failed(SendFailure.OTHER, 0))
-                if (app.visibleThread.value != threadId) MessageNotifications.showNotSent(app, app.people, threadId, address)
+                if (!app.isVisible(threadId)) MessageNotifications.showNotSent(app, app.people, threadId, address)
             }
         }
     }
