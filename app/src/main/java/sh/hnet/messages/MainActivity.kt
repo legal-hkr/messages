@@ -1,5 +1,9 @@
 package sh.hnet.messages
 
+import android.content.pm.ShortcutManager
+import android.content.ContentResolver
+import sh.hnet.messages.share.SharedItem
+import sh.hnet.messages.share.Shared
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -34,6 +38,12 @@ class MainActivity : ComponentActivity() {
             // Only through the app's own non-exported entry: no other app opens (and so marks read) a conversation by its thread
             ACTION_OPEN_CONVERSATION -> intent.takeIf { it.component?.className == CONVERSATION_ENTRY }?.getLongExtra(EXTRA_THREAD_ID, -1L)?.takeIf { it > 0 }?.let { OpenRequest(serial, threadId = it) }
             Intent.ACTION_SENDTO, Intent.ACTION_VIEW -> recipients(intent)?.let { OpenRequest(serial, addresses = it, body = body(intent)) }
+            // Shared from another app (SPEC §5.16): to "Send to", or straight to a conversation picked in the system's sheet (direct share: its shortcut "thread:<id>")
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> shared(intent)?.let { shared ->
+                // Direct share's shortcut, only one this app published as a share target (review: any app could name any thread); the shell checks the conversation can take it
+                val shortcut = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.takeIf { it.startsWith(SHORTCUT_PREFIX) && isShareTarget(it) }
+                OpenRequest(serial, threadId = shortcut?.removePrefix(SHORTCUT_PREFIX)?.toLongOrNull(), share = shared)
+            }
             else -> null
         } ?: return
     }
@@ -52,6 +62,30 @@ class MainActivity : ComponentActivity() {
         val part = intent.data?.encodedSchemeSpecificPart.orEmpty()
         val fromLink = part.substringAfter('?', "").split('&').firstOrNull { it.startsWith("body=") }?.removePrefix("body=")?.let(Uri::decode)
         return fromLink ?: intent.getStringExtra(EXTRA_SMS_BODY) ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+    }
+
+    /** What a share carries: the text (with the subject before it, when an app gives one) and the files, each with its type; null when nothing came. */
+    private fun shared(intent: Intent): Shared? {
+        // SEND_MULTIPLE may carry its texts as a list (review)
+        val texts = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { listOf(it) } ?: intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT).orEmpty()
+        val text = (listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT)) + texts.map { it.toString() }).filter { it.isNotBlank() }
+            .distinct().joinToString("\n").ifBlank { null }
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        // Only files another app hands over (content://, not the system stores this app reads on its own permissions – messages, contacts – nor its own; review); a file:// path would be this app's to read too. The type as the intent says it for one file (asking each provider here would block the start; preparing asks again)
+        val single = intent.type?.takeIf { '*' !in it && intent.action == Intent.ACTION_SEND }
+        val items = uris.filter { it.scheme == ContentResolver.SCHEME_CONTENT && it.authority !in OWN_READ && it.authority?.startsWith(packageName) != true }.map { SharedItem(it.toString(), single) }
+        return Shared(text, items).takeIf { !it.empty }
+    }
+
+    /** Whether [id] is one of this app's conversation shortcuts offered for direct share. */
+    private fun isShareTarget(id: String): Boolean = try {
+        getSystemService(ShortcutManager::class.java)?.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED)?.any { it.id == id && it.categories?.contains(SHARE_TARGET) == true } == true
+    } catch (_: RuntimeException) {
+        false
     }
 
     /** Leaving the screen counts as the user's decision on a delete still waiting for Undo (as Contacts). */
@@ -83,6 +117,15 @@ class MainActivity : ComponentActivity() {
         const val CONVERSATION_ENTRY = "sh.hnet.messages.ConversationEntry"
 
         private val SCHEMES = setOf("sms", "smsto", "mms", "mmsto")
+
+        /** A conversation's shortcut id ("thread:12"), as direct share names it. */
+        private const val SHORTCUT_PREFIX = "thread:"
+
+        /** The direct share category (res/xml/shortcuts.xml). */
+        private const val SHARE_TARGET = "sh.hnet.messages.SHARE_TARGET"
+
+        /** Stores this app reads with its own permissions: a share must not hand it their content (review). */
+        private val OWN_READ = setOf("sms", "mms", "mms-sms", "com.android.contacts", "icc")
 
         /** The extra many apps put a message's text in (AOSP Messaging's). */
         private const val EXTRA_SMS_BODY = "sms_body"

@@ -45,10 +45,11 @@ object OutgoingFiles {
     /**
      * [uri] (a photo picker's, a file picker's, the keyboard's, the camera's) prepared for an MMS of [threadId]; null when it can't be read. [type] when the source doesn't say.
      */
-    fun add(context: Context, threadId: Long, uri: Uri, limits: MmsLimits, pictures: PictureSize, type: String? = null): OutgoingAttachment? = try {
+    fun add(context: Context, threadId: Long, uri: Uri, limits: MmsLimits, pictures: PictureSize, type: String? = null, knownName: String? = null): OutgoingAttachment? = try {
         val resolver = context.contentResolver
         val mime = (resolver.getType(uri) ?: type ?: extensionType(uri.lastPathSegment)).lowercase().let { if (it == "image/jpg") "image/jpeg" else it }
-        val name = displayName(resolver, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "attachment"
+        // [knownName]: what the caller knows (a forwarded part's own name: an MMS part has no display name; review)
+        val name = displayName(resolver, uri) ?: knownName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "attachment"
         val kind = AttachmentKind.of(mime) ?: AttachmentKind.FILE
         val id = UUID.randomUUID().toString()
         val dir = dir(context, threadId).apply { mkdirs() }

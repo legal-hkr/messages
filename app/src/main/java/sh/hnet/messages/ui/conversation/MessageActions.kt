@@ -2,6 +2,8 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.share.Shared
+import sh.hnet.messages.share.SharedItem
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
@@ -72,10 +74,10 @@ fun SelectionBar(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelect
 }
 
 /**
- * The selection's actions in place of the composer (SPEC §5.3.6), as Contacts' floating toolbar: Copy text, Share, Details (one message), Retry (one failed or waiting SMS), Delete last in the error color. With several messages only Copy and Delete act.
+ * The selection's actions in place of the composer (SPEC §5.3.6), as Contacts' floating toolbar: Copy text, Forward and Share (one message), Details (one message), Retry (one failed or waiting SMS), Delete last in the error color. With several messages only Copy and Delete act.
  */
 @Composable
-fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState>, onCopy: () -> Unit, onShare: () -> Unit, onDetails: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState>, onCopy: () -> Unit, onForward: () -> Unit, onShare: () -> Unit, onDetails: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
     val one = selected.singleOrNull()
     HorizontalFloatingToolbar(
         expanded = true,
@@ -84,6 +86,8 @@ fun SelectionToolbar(selected: List<Message>, sendStates: Map<Long, MmsSendState
         modifier = modifier,
     ) {
         TooltipIconButton(R.drawable.ic_content_copy, stringResource(R.string.menu_copy), onCopy, enabled = selected.any { it.text.isNotBlank() })
+        // Forward (SPEC §5.3.6): one message's text and attachments to "Send to"
+        TooltipIconButton(R.drawable.ic_forward, stringResource(R.string.tooltip_forward), onForward, enabled = one != null && (one.text.isNotBlank() || one.attachments.isNotEmpty()))
         TooltipIconButton(R.drawable.ic_share, stringResource(R.string.tooltip_share), onShare, enabled = one != null && one.text.isNotBlank())
         TooltipIconButton(R.drawable.ic_info, stringResource(R.string.title_details), onDetails, enabled = one != null)
         if (one != null && one.retryable(sendStates[one.id])) {
@@ -103,6 +107,9 @@ fun Message.retryable(sendState: MmsSendState?): Boolean = when (transport) {
     Transport.SMS -> box == Box.FAILED || box == Box.QUEUED
     Transport.MMS -> (box == Box.FAILED && pending == null) || (box == Box.OUTBOX && (sendState == MmsSendState.WAITING_FOR_DATA || sendState == MmsSendState.RETRYING))
 }
+
+/** [message] to forward (SPEC §5.3.6): its text and its attachments, read from the system's storage as this app's own MMS parts. */
+fun forwarded(message: Message): Shared = Shared(message.text.takeIf { it.isNotBlank() }, message.attachments.map { SharedItem("content://mms/part/${it.id}", it.contentType, it.name) })
 
 /** The texts of [messages] in time order, a blank line between them (SPEC §5.3.6: Copy of several). */
 fun joinedText(messages: List<Message>): String = messages.sortedBy { it.date }.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")

@@ -2,6 +2,12 @@
 
 package sh.hnet.messages.ui
 
+import sh.hnet.messages.data.DeleteQueue
+import sh.hnet.messages.data.Conversations
+import sh.hnet.messages.model.Addresses
+import android.os.SystemClock
+import sh.hnet.messages.ui.share.ShareScreen
+import sh.hnet.messages.share.Shared
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -118,12 +124,27 @@ fun MessagesApp(request: OpenRequest?) {
         val current = request ?: return@LaunchedEffect
         if (wizard || current.id == handled) return@LaunchedEffect
         handled = current.id
+        val share = current.share
+        if (share != null) {
+            // Direct share: straight to its conversation, only when that can take it now – else "Send to" over the list (SPEC §5.16), as a share without a conversation
+            val direct = current.threadId?.takeIf { thread -> withContext(Dispatchers.IO) { canTakeShare(app, thread) } }
+            if (direct == null) {
+                while (stack.size > 1) stack.removeAt(stack.lastIndex)
+                stack.add(Screen.ShareTo(share))
+            } else {
+                val token = current.id
+                app.pendingShares.update { it + (token to share) }
+                openConversation(stack, direct, token)
+            }
+            return@LaunchedEffect
+        }
         val threadId = current.threadId ?: withContext(Dispatchers.IO) {
             runCatching { app.store.threadFor(current.addresses.toSet()) }.getOrNull()
         } ?: return@LaunchedEffect
-        // A link's text goes to the conversation's composer, never sent by itself (SPEC §3.2)
-        current.body?.takeIf { it.isNotBlank() }?.let { body -> app.pendingBodies.update { it + (threadId to body) } }
-        openConversation(stack, threadId)
+        // A link's text goes to the conversation's composer, never sent by itself (SPEC §3.2); only to the conversation opened for it (review)
+        val body = current.body?.takeIf { it.isNotBlank() }
+        if (body != null) app.pendingBodies.update { it + (current.id to body) }
+        openConversation(stack, threadId, if (body != null) current.id else 0)
     }
 
     // After an update, once: "Updated to x.y.z" with What's new (as ComfyChair); not over the wizard (the family's snackbar decision)
@@ -186,6 +207,21 @@ fun MessagesApp(request: OpenRequest?) {
             openConversation(stack, threadId)
         }
     }
+    // "Send to" chose a conversation (SPEC §5.16): what is shared goes into its composer, the conversation in the chooser's place over the list
+    val deliverShare: (Shared, Long) -> Unit = { shared, threadId ->
+        val token = SystemClock.elapsedRealtimeNanos()
+        app.pendingShares.update { it + (token to shared) }
+        openConversation(stack, threadId, token)
+    }
+    // A new conversation for it: its thread found or made, then as above
+    val shareToNew: (Shared, Set<String>) -> Unit = { shared, numbers ->
+        if (opening?.isActive != true) opening = scope.launch {
+            val threadId = withContext(Dispatchers.IO) { runCatching { app.store.threadFor(numbers) }.getOrNull() } ?: return@launch
+            deliverShare(shared, threadId)
+        }
+    }
+    // Forward (SPEC §5.3.6): a message's content to "Send to", over the conversation
+    val forward: (Shared) -> Unit = { shared -> stack.add(Screen.ShareTo(shared)) }
     // What a page did, with its Undo, said in the shell: the snackbar and its Undo outlive the page (a selection's archive, Mark all as read)
     val showUndoable: (String, () -> Unit) -> Unit = { message, undo ->
         val undoLabel = app.getString(R.string.button_undo)
@@ -286,13 +322,25 @@ fun MessagesApp(request: OpenRequest?) {
                         // A conversation opened from the folder comes back to it
                         BlockedScreen(onBack = back, onOpenConversation = { stack.add(Screen.Conversation(it)) }, onDelete = deleteWithUndo, onUndoable = showUndoable)
                     }
+                    entry<Screen.ShareTo> { key ->
+                        ShareScreen(
+                            key.shared,
+                            onClose = back,
+                            onPick = { deliverShare(key.shared, it) },
+                            onNewConversation = { stack.add(Screen.NewConversationToShare(key.shared)) },
+                        )
+                    }
+                    entry<Screen.NewConversationToShare> { key ->
+                        val model = viewModel { NewConversationViewModel(app, createSavedStateHandle()) }
+                        NewConversationScreen(model, onBack = back, onPick = { shareToNew(key.shared, setOf(it)) }, onPickMany = { shareToNew(key.shared, it.toSet()) })
+                    }
                     entry<Screen.NewConversation> {
                         val model = viewModel { NewConversationViewModel(app, createSavedStateHandle()) }
                         // The conversation takes this page's place: Back from it returns to the list
                         NewConversationScreen(model, onBack = back, onPick = messageNumber, onPickMany = messageGroup)
                     }
                     entry<Screen.Conversation> { key ->
-                        val model = viewModel { ConversationViewModel(app, key.threadId) }
+                        val model = viewModel { ConversationViewModel(app, key.threadId, key.delivery) }
                         ConversationScreen(
                             model,
                             onBack = back,
@@ -303,6 +351,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onLeave = leaveConversation,
                             onSearch = { stack.add(Screen.Search(key.threadId)) },
                             onMedia = { stack.add(Screen.Media(key.threadId)) },
+                            onForward = forward,
                             at = key.at,
                             atDetails = key.details,
                             onSentSeparately = { result ->
@@ -356,7 +405,15 @@ fun MessagesApp(request: OpenRequest?) {
 }
 
 /** [threadId]'s conversation over the list: whatever was open goes, so Back from it returns to the list (SPEC §3.1). */
-private fun openConversation(stack: NavBackStack<NavKey>, threadId: Long) {
+private fun openConversation(stack: NavBackStack<NavKey>, threadId: Long, delivery: Long = 0) {
     while (stack.size > 1) stack.removeAt(stack.lastIndex)
-    stack.add(Screen.Conversation(threadId))
+    stack.add(Screen.Conversation(threadId, delivery = delivery))
 }
+
+/** Whether a direct share may go straight to [threadId]: a conversation there now, every one in it can be written to, not in the Blocked folder, not being deleted (review: the shortcut may be stale). */
+private suspend fun canTakeShare(app: MessagesApplication, threadId: Long): Boolean = runCatching {
+    val people = app.store.participants(threadId)
+    people.isNotEmpty() && people.all(Addresses::canReply) &&
+        app.database.flags().get(Conversations.key(people))?.caught != true &&
+        DeleteQueue.thread(threadId) !in app.deletes.hidden.value
+}.getOrDefault(false)

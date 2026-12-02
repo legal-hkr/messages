@@ -1,5 +1,7 @@
 package sh.hnet.messages.ui.conversation
 
+import androidx.core.net.toUri
+import sh.hnet.messages.share.SharedItem
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
@@ -169,7 +171,7 @@ enum class ComposerNote { UNREADABLE, TOO_LARGE, TOO_MANY, NOT_SAVED }
  * A conversation (SPEC §5.3, §5.4): its messages, the newest [PAGE] first, 50 more each time the screen nears the oldest one shown, read again after every change of the messages or the contacts; and its composer – the field, its draft kept in the app's database (LOGIKA D7) when the screen is left, the counter, sending. While the screen is resumed its received messages are marked read and its notifications go.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class ConversationViewModel(application: Application, threadId: Long) : AndroidViewModel(application) {
+class ConversationViewModel(application: Application, threadId: Long, private val delivery: Long = 0) : AndroidViewModel(application) {
     private val app = application as MessagesApplication
 
     /** The conversation's thread: the one opened, until the provider removes it (all its messages deleted) and a message sent makes a new one. */
@@ -217,10 +219,24 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
                 val kept = runCatching { Json.decodeFromString<List<OutgoingAttachment>>(draft.attachments) }.getOrNull().orEmpty()
                 if (kept.isNotEmpty()) attachments.update { kept + it }
             }
+            // Only what was delivered to this opening (its token): another window's copy of the same conversation takes nothing (review)
+            if (delivery == 0L) return@launch
+            // Shared or forwarded content (SPEC §5.16): the text into the field after what is there, the files as attachments in their order; never sent by itself
+            launch {
+                app.pendingShares.collect { shares ->
+                    val shared = shares[delivery] ?: return@collect
+                    app.pendingShares.update { it - delivery }
+                    shared.text?.takeIf { it.isNotBlank() }?.let { body ->
+                        val text = field.text.toString()
+                        if (!text.contains(body)) field.setTextAndPlaceCursorAtEnd(if (text.isBlank()) body else text.trimEnd() + "\n" + body)
+                    }
+                    attachShared(shared.items)
+                }
+            }
             // A link's text: into the field, after what is there (a draft isn't overwritten)
             app.pendingBodies.collect { bodies ->
-                val body = bodies[thread.value] ?: return@collect
-                app.pendingBodies.update { it - thread.value }
+                val body = bodies[delivery] ?: return@collect
+                app.pendingBodies.update { it - delivery }
                 val text = field.text.toString()
                 if (!text.contains(body)) field.setTextAndPlaceCursorAtEnd(if (text.isBlank()) body else text.trimEnd() + "\n" + body)
             }
@@ -732,6 +748,21 @@ class ConversationViewModel(application: Application, threadId: Long) : AndroidV
             // Settings › MMS › Picture size, as it is when they are added
             val pictures = app.preferences.mms.first().pictureSize
             taken.mapNotNull { uri -> OutgoingFiles.add(app, folder, uri, now, pictures, type).also { if (it == null) notes.tryEmit(ComposerNote.UNREADABLE) } }
+        }
+    }
+
+    /** Shared or forwarded files, prepared as [attach]'s, each with its own type and name, in their order; at most [MmsPacking.MAX_ATTACHMENTS] in all. */
+    private fun attachShared(items: List<SharedItem>) {
+        if (items.isEmpty()) return
+        val room = MmsPacking.MAX_ATTACHMENTS - attachments.value.size - preparing.value
+        val taken = items.take(room.coerceAtLeast(0))
+        if (taken.size < items.size) notes.tryEmit(ComposerNote.TOO_MANY)
+        if (taken.isEmpty()) return
+        val folder = thread.value
+        val now = limits.value
+        prepare(taken.size) {
+            val pictures = app.preferences.mms.first().pictureSize
+            taken.mapNotNull { item -> OutgoingFiles.add(app, folder, item.uri.toUri(), now, pictures, item.type, item.name).also { if (it == null) notes.tryEmit(ComposerNote.UNREADABLE) } }
         }
     }
 

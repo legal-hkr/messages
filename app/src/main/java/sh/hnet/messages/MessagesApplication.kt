@@ -1,5 +1,6 @@
 package sh.hnet.messages
 
+import sh.hnet.messages.share.Shared
 import sh.hnet.messages.blocking.BlockedCleanupJob
 import sh.hnet.messages.blocking.Screener
 import android.app.Application
@@ -95,6 +96,9 @@ class MessagesApplication : Application() {
 
     /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
     val pendingBodies = MutableStateFlow<Map<Long, String>>(emptyMap())
+
+    /** Shared content waiting for its conversation's composer, by the opening's token (`Screen.Conversation.delivery`): taken only by the conversation opened for it – not by another window's copy of the same conversation (review). */
+    val pendingShares = MutableStateFlow<Map<Long, Shared>>(emptyMap())
 
     /** The conversation on screen right now (resumed), whose new messages need no notification (SPEC §5.12); null when none is. */
     val visibleThread = MutableStateFlow<Long?>(null)

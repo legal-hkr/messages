@@ -99,6 +99,18 @@
                 <data android:scheme="mms" />
                 <data android:scheme="mmsto" />
             </intent-filter>
+            <!-- Shared from other apps (SPEC §5.16): text and links, pictures, videos, files – to "Send to", or with direct share to a conversation -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <!-- Any file (SPEC §5.16: files too; file managers share as */*) -->
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- Direct share targets -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- The notifications' way into a conversation: not exported, so no other app opens one by its thread -->

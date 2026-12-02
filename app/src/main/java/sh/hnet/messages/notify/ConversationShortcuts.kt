@@ -1,5 +1,6 @@
 package sh.hnet.messages.notify
 
+import sh.hnet.messages.model.Addresses
 import android.app.Person
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,9 @@ object ConversationShortcuts {
     private const val ICON_DP = 108
 
     private const val PREFIX = "thread:"
+
+    /** The share target's category in res/xml/shortcuts.xml. */
+    private const val SHARE_TARGET = "sh.hnet.messages.SHARE_TARGET"
 
     fun id(threadId: Long): String = "$PREFIX$threadId"
 
@@ -67,7 +71,8 @@ object ConversationShortcuts {
                 .setPersons(persons.toTypedArray())
                 .setLongLived(true)
                 .setLocusId(LocusId(id))
-                .setCategories(setOf(ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION))
+                // A conversation that can be written to is a direct share target too (SPEC §5.16; res/xml/shortcuts.xml)
+                .setCategories(if (participants.all(Addresses::canReply)) setOf(ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION, SHARE_TARGET) else setOf(ShortcutInfo.SHORTCUT_CATEGORY_CONVERSATION))
                 .setIntent(intent(context, threadId))
                 .build()
             context.getSystemService(ShortcutManager::class.java).pushDynamicShortcut(info)

@@ -375,6 +375,9 @@
     <string name="button_not_spam">To nie spam</string>
     <string name="msg_moved_to_conversations">Przeniesiono do rozmów</string>
     <string name="title_caught_by_rule">Zatrzymane przez regułę</string>
+    <string name="title_send_to">Wyślij do</string>
+    <string name="label_shared_files">Pliki (%1$d)</string>
+    <string name="tooltip_forward">Przekaż</string>
     <string name="label_rule_line">Reguła: %1$s</string>
     <string name="label_rule_reason_unknown">nieznani nadawcy</string>
     <string name="label_rule_reason_names">nadawcy z nazwą</string>

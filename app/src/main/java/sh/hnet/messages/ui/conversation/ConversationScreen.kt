@@ -2,6 +2,7 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.share.Shared
 import sh.hnet.messages.ui.list.ruleName
 import sh.hnet.messages.model.RuleReason
 import sh.hnet.messages.MessagesApplication
@@ -155,7 +156,7 @@ import sh.hnet.messages.ui.viewer.ViewerHost
  * @param onDelete Deletes messages (keys) with Undo; the shell's snackbar says [String]
  */
 @Composable
-fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onSearch: () -> Unit = {}, onMedia: () -> Unit = {}, at: String? = null, atDetails: Boolean = false) {
+fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenDetails: () -> Unit, onMessageNumber: (String) -> Unit, onDelete: (Set<String>, String) -> Unit, onOpenSendingSettings: () -> Unit, onSentSeparately: (ConversationViewModel.SeparateResult) -> Unit, onLeave: (String, (() -> Unit)?) -> Unit, onSearch: () -> Unit = {}, onMedia: () -> Unit = {}, onForward: (Shared) -> Unit = {}, at: String? = null, atDetails: Boolean = false) {
     val state by model.state.collectAsStateWithLifecycle()
     val composer by model.composer.collectAsStateWithLifecycle()
     val simState by model.sim.collectAsStateWithLifecycle()
@@ -587,6 +588,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     sendStates,
                     onCopy = {
                         copy(selected)
+                        clearSelection()
+                    },
+                    onForward = {
+                        selected.singleOrNull()?.let { onForward(forwarded(it)) }
                         clearSelection()
                     },
                     onShare = {

@@ -374,6 +374,9 @@
     <string name="button_not_spam">Not spam</string>
     <string name="msg_moved_to_conversations">Moved to conversations</string>
     <string name="title_caught_by_rule">Stopped by a rule</string>
+    <string name="title_send_to">Send to</string>
+    <string name="label_shared_files">Files (%1$d)</string>
+    <string name="tooltip_forward">Forward</string>
     <string name="label_rule_line">Rule: %1$s</string>
     <string name="label_rule_reason_unknown">unknown senders</string>
     <string name="label_rule_reason_names">sender names</string>

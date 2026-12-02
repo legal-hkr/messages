@@ -633,7 +633,7 @@ private fun SwipeBackground(action: SwipeAction, fromStart: Boolean, archive: Bo
 
 /** A part of the list's name (Music's section header): primary, titleLarge, 16 dp above and 8 below. */
 @Composable
-private fun SectionHeader(label: String) {
+internal fun SectionHeader(label: String) {
     Text(
         label,
         style = MaterialTheme.typography.titleLarge,
