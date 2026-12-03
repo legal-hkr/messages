@@ -167,6 +167,35 @@ class Preferences(private val context: Context) {
     /** Settings › Display › Swipe right or left (SPEC §5.17.3). */
     suspend fun setSwipe(right: Boolean, action: SwipeAction) = context.settings.edit { it[if (right) SWIPE_RIGHT else SWIPE_LEFT] = action.name }
 
+    /** A backup's restore (LOGIKA §14): every setting of this store replaced with [display], [sending], [mms], [copyCode] and [rules] in one write – what the backup left out is the default. */
+    suspend fun replace(display: DisplaySettings, sending: SendingSettings, mms: MmsSettings, copyCode: Boolean, rules: BlockingRules) = context.settings.edit {
+        it.clear()
+        it[LAST_FIRST] = display.lastFirst
+        it[AVATAR_COLORS] = display.avatarColors
+        it[SWIPE_RIGHT] = display.swipeRight.name
+        it[SWIPE_LEFT] = display.swipeLeft.name
+        it[DELIVERY_REPORTS] = sending.deliveryReports
+        it[WITHOUT_POLISH] = sending.withoutPolish
+        it[PART_COUNTER] = sending.partCounter
+        it[SEPARATE_SMS] = sending.separateSms
+        sending.defaultSim?.let { sim ->
+            it[DEFAULT_SIM_ID] = sim.subId
+            it[DEFAULT_SIM_SLOT] = sim.slot
+            it[DEFAULT_SIM_NAME] = sim.name
+        }
+        it[MMS_AUTO] = mms.autoDownload
+        it[MMS_ROAMING] = mms.inRoaming
+        it[MMS_PICTURE_SIZE] = mms.pictureSize.name
+        it[MMS_VOICE_QUALITY] = mms.voiceQuality.name
+        it[COPY_CODE] = copyCode
+        it[BLOCK_UNKNOWN] = rules.unknown
+        it[BLOCK_NAMES] = rules.names
+        it[BLOCK_SHORT_CODES] = rules.shortCodes
+        it[BLOCK_NUMBERS] = BlockingRules.encodeNumbers(rules.numbers)
+        it[BLOCK_WORDS] = BlockingRules.encodeWords(rules.words)
+        it[BLOCK_REMOVE_OLD] = rules.removeOld
+    }
+
     /** Restore defaults (Settings › Reset): every setting of this store back to its default. */
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 

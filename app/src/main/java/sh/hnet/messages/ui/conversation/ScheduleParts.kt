@@ -58,10 +58,10 @@ fun scheduledTime(context: android.content.Context, at: Long): String =
     DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_ALL)
 
 /**
- * Send's schedule menu (SPEC §5.13, SPEC-part-counter §4.4): the exact count of what Send sends in its header ([header]), then Tomorrow, 8:00, the next working day, 8:00 when that isn't tomorrow, and Pick date and time (Calendar's date and time dialogs; a time gone says so).
+ * Send's schedule menu (SPEC §5.13): Tomorrow, 8:00, the next working day, 8:00 when that isn't tomorrow, and Pick date and time (Calendar's date and time dialogs; a time gone says so).
  */
 @Composable
-fun ScheduleMenu(expanded: Boolean, header: String, onDismiss: () -> Unit, onChoose: (Long) -> Unit, onPast: () -> Unit) {
+fun ScheduleMenu(expanded: Boolean, onDismiss: () -> Unit, onChoose: (Long) -> Unit, onPast: () -> Unit) {
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     var pickingDate by rememberSaveable { mutableStateOf(false) }
@@ -71,7 +71,6 @@ fun ScheduleMenu(expanded: Boolean, header: String, onDismiss: () -> Unit, onCho
     val tomorrow = Schedule.tomorrow(now)
     val working = Schedule.nextWorkingDay(now)
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
-        Text(header, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         val items = buildList {
             add(Triple(R.drawable.ic_schedule, stringResource(R.string.label_schedule_tomorrow, time(tomorrow))) { onChoose(tomorrow.toInstant().toEpochMilli()) })
             working?.let { day ->

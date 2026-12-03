@@ -89,6 +89,9 @@ class BlockedNumbers(private val context: Context, scope: CoroutineScope) {
         refreshes.tryEmit(Unit)
     }
 
+    /** The list's entries as they were entered, oldest first, for a backup; null when it can't be read (not the default SMS app). */
+    suspend fun numbers(): List<String>? = withContext(Dispatchers.IO) { (read() as? BlockedState.Ready)?.entries?.map { it.number }?.asReversed() }
+
     private fun read(): BlockedState {
         // The user's side only; the role itself is checked by the provider, which refuses the query without it
         val user = try {

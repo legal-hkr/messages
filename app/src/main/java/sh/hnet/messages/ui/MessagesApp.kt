@@ -2,6 +2,9 @@
 
 package sh.hnet.messages.ui
 
+import sh.hnet.messages.ui.settings.BackupScreen
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import sh.hnet.messages.ui.settings.NotificationsScreen
 import sh.hnet.messages.ui.list.ScheduledScreen
 import sh.hnet.messages.MainActivity
@@ -173,10 +176,16 @@ fun MessagesApp(request: OpenRequest?) {
     }
 
     if (wizard) {
-        WizardScreen(onDone = {
-            Access.markWizardDone(app)
-            wizard = false
-        })
+        Box(Modifier.fillMaxSize()) {
+            WizardScreen(snackbars, scope, onDone = {
+                Access.markWizardDone(app)
+                wizard = false
+            })
+            // The restore's messages over the wizard: above its page's button, never over it (the family's decision of 28 Nov 2026: 88 dp – the button's 56 dp, 16 dp under it and as much between it and the snackbar)
+            SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp)) { data ->
+                Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+        }
         return
     }
 
@@ -377,6 +386,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onOpenNotifications = { stack.add(Screen.SettingsNotifications) },
                             onOpenBlocking = { stack.add(Screen.SettingsBlocking) },
                             onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
+                            onOpenBackup = { stack.add(Screen.SettingsBackup) },
                             onOpenReset = { stack.add(Screen.SettingsReset) },
                             onOpenAbout = { stack.add(Screen.SettingsAbout) },
                         )
@@ -399,6 +409,7 @@ fun MessagesApp(request: OpenRequest?) {
                     }
                     entry<Screen.SettingsLicenses> { LicensesScreen(onBack = back) }
                     entry<Screen.SettingsLanguage> { LanguageScreen(onBack = back) }
+                    entry<Screen.SettingsBackup> { BackupScreen(onBack = back, snackbars = snackbars, messageScope = scope) }
                     entry<Screen.SettingsReset> { ResetScreen(onBack = back) }
                     entry<Screen.SettingsWhatsNew> { WhatsNewScreen(onBack = back) }
                     entry<Screen.SettingsLicense> { AppLicenseScreen(onBack = back) }

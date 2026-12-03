@@ -1,5 +1,6 @@
 package sh.hnet.messages
 
+import sh.hnet.messages.backup.BackupManager
 import sh.hnet.messages.sched.ScheduledMessages
 import sh.hnet.messages.share.Shared
 import sh.hnet.messages.blocking.BlockedCleanupJob
@@ -96,6 +97,9 @@ class MessagesApplication : Application() {
 
     /** The system's blocked list (SPEC §5.11), shared with Dialer. */
     val blocked: BlockedNumbers by lazy { BlockedNumbers(this, appScope) }
+
+    /** Backup and restore (LOGIKA §14). */
+    val backup: BackupManager by lazy { BackupManager(this, getSharedPreferences("backup", MODE_PRIVATE)) }
 
     val deletes: DeleteQueue by lazy {
         DeleteQueue(appScope, store, database, threadsDeleted = { ids ->

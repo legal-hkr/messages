@@ -17,10 +17,10 @@ import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsPage
 
 /**
- * The Settings root (opened from the list's app menu, so with Back), grouped as the family's (handoff review, 29 Nov 2026): the app's own group (Sending, MMS, Display, Notifications, Blocking, Wireless emergency alerts), then App (the default messaging app as Dialer's Default phone app row, Language) and Data (Reset) with headers, then About on its own. Backup and restore joins with its stage.
+ * The Settings root (opened from the list's app menu, so with Back), grouped as the family's (handoff review, 29 Nov 2026): the app's own group (Sending, MMS, Display, Notifications, Blocking, Wireless emergency alerts), then App (the default messaging app as Dialer's Default phone app row, Language) and Data (Backup, Reset) with headers, then About on its own.
  */
 @Composable
-fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms: () -> Unit, onOpenAppearance: () -> Unit, onOpenNotifications: () -> Unit, onOpenBlocking: () -> Unit, onOpenLanguage: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
+fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms: () -> Unit, onOpenAppearance: () -> Unit, onOpenNotifications: () -> Unit, onOpenBlocking: () -> Unit, onOpenLanguage: () -> Unit, onOpenBackup: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val version = BuildConfig.VERSION_NAME.removePrefix("v")
     val language = appLanguages.firstOrNull { it.tag == currentLanguageTag(context) } ?: appLanguages.first()
@@ -66,6 +66,9 @@ fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms:
             }
         }
         SettingsGroup(stringResource(R.string.title_settings_group_data)) {
+            row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_settings_backup_restore, stringResource(R.string.title_backup), stringResource(R.string.desc_backup_row), onClick = onOpenBackup)
+            }
             row { shapes ->
                 SettingsNavigationRow(shapes, R.drawable.ic_restart_alt, stringResource(R.string.title_settings_reset), stringResource(R.string.desc_settings_reset_row), onClick = onOpenReset)
             }

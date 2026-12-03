@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import android.view.HapticFeedbackConstants
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
-import sh.hnet.messages.sms.SmsSender
 import androidx.compose.runtime.mutableStateOf
 import android.net.Uri
 import android.os.SystemClock
@@ -286,13 +285,6 @@ private fun Trailing(
             }
         }
     }
-    // The exact count of what Send sends (SPEC-part-counter §4.4): the menu's header
-    val header = if (state.mms) {
-        if (state.mmsCount > 1) stringResource(R.string.label_mms_count, state.mmsCount) else stringResource(R.string.label_mms_badge)
-    } else {
-        val length = remember(field.text) { SmsSender.length(field.text.toString()) }
-        stringResource(R.string.label_parts_counter, length.parts, length.units, length.capacity) + if (state.counter?.withoutPolish == true) "\n" + stringResource(R.string.label_without_polish) else ""
-    }
     // A second tap meant for what the button was a moment ago (a double tap on Stop would send the note unheard) is let go (review)
     var changedAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(mode) { changedAt = SystemClock.uptimeMillis() }
@@ -369,7 +361,7 @@ private fun Trailing(
         }
         if (mode == TrailingMode.SEND) MmsBadge(state, Modifier.align(Alignment.TopEnd))
         SendWithMenu(expanded = sim.asking, sim = sim, onChoose = onChooseSim, onDismiss = onDismissSimAsk)
-        ScheduleMenu(scheduling, header, onDismiss = { scheduling = false }, onChoose = onSchedule, onPast = onPastTime)
+        ScheduleMenu(scheduling, onDismiss = { scheduling = false }, onChoose = onSchedule, onPast = onPastTime)
     }
 }
 
