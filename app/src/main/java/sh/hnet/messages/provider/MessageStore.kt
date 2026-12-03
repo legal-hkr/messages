@@ -410,6 +410,9 @@ class MessageStore(private val context: Context) {
     }
 
     /** Whether [threadId] has any message. */
+    /** Whether any SMS sits in the outbox (handed to the radio, its answer awaited). */
+    fun hasOutbox(): Boolean = resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "${Telephony.Sms.TYPE} = ${Telephony.TextBasedSmsColumns.MESSAGE_TYPE_OUTBOX}", null, null)?.use { it.count > 0 } ?: false
+
     fun hasMessages(threadId: Long): Boolean {
         val left = resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "thread_id = ?", arrayOf(threadId.toString()), null)?.use { it.count > 0 } == true
         return left || resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "thread_id = ?", arrayOf(threadId.toString()), null)?.use { it.count > 0 } == true

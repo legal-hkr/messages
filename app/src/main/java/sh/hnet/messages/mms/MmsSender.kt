@@ -217,7 +217,9 @@ class MmsSender(private val app: MessagesApplication) {
                 ends.tryEmit(id to null)
                 return
             }
-            if (started[id] != stamp || !writer.inOutbox(id)) {
+            // This try's answer: the one started in this process, or – in a new process, which started nothing – the last one handed over, by its time (review: a failure after a restart waited 30 minutes for "Not sent" instead of waiting for data)
+            val ours = started[id]?.let { it == stamp } ?: (app.meta.get(sentAtKey(id))?.code == (stamp / 1000).toInt())
+            if (!ours || !writer.inOutbox(id)) {
                 Log.i(TAG, "A late failure of an earlier MMS send (result $result)")
                 return
             }

@@ -56,7 +56,7 @@ class BackupManager(private val app: MessagesApplication, private val stamps: Sh
         /** Everything the backup had. */
         DONE,
 
-        /** The settings, rules and conversations only: the blocked numbers, drafts and scheduled messages need the SMS role. */
+        /** The settings and rules only: the blocked numbers, conversations, drafts and scheduled messages need the SMS role. */
         NO_ROLE,
 
         /** Some of the rest couldn't be added. */

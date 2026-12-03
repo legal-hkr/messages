@@ -217,7 +217,8 @@ private fun ListPage(
     // The selection (SPEC §5.2.4) by thread; conversations gone meanwhile leave it, and an empty one ends it
     var selectedIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     val selected = rows.filter { it.conversation.threadId in selectedIds }
-    LaunchedEffect(rows) { if (selectedIds.isNotEmpty()) selectedIds = selectedIds.filter { id -> rows.any { it.conversation.threadId == id } } }
+    // Only against the list as read: while it loads, a selection kept through a recreation would be dropped (review)
+    LaunchedEffect(rows) { if (state is ListState.Ready && selectedIds.isNotEmpty()) selectedIds = selectedIds.filter { id -> rows.any { it.conversation.threadId == id } } }
     val selecting = selectedIds.isNotEmpty()
     BackHandler(enabled = selecting) { selectedIds = emptyList() }
     val toggle: (ConversationRow) -> Unit = { row ->

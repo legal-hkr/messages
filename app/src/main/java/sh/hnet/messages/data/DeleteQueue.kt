@@ -13,7 +13,7 @@ import sh.hnet.messages.provider.MessageStore
 /**
  * Deleting messages – or whole conversations, as "thread:<id>" ([thread]) – with Undo (SPEC §2.6; the family's delayed delete where data lives in a system provider, as Contacts' `DeleteQueue`): the messages leave the conversation at once, the provider is told only when the Undo snackbar has gone or the app has left the screen. One delete waits at a time: the next one carries out the one before.
  */
-class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase, private val threadsDeleted: (List<Long>) -> Unit = {}, private val deleted: () -> Unit = {}) {
+class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase, private val threadsDeleted: (List<Long>, Map<Long, String>) -> Unit = { _, _ -> }, private val deleted: () -> Unit = {}) {
     private val _waiting = MutableStateFlow<Set<String>?>(null)
 
     /** When the waiting delete was asked for: a whole conversation loses only the messages it had then (review: one arriving during the Undo went too). */
@@ -57,17 +57,17 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
                     // Their messages' own rows in the app's database too (an SMS id can come back; review)
                     val messages = threads.flatMap { store.messageKeys(it, upTo) }
                     store.deleteThreads(threads, upTo)
-                    database.meta().deleteAll(messages + messages.map { "late:$it" })
+                    database.meta().deleteAll(metaKeys(messages))
                     database.sending().delete(messages.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
                     threads.forEach { database.drafts().delete(it) }
                     // The flags only of conversations now gone: one that got a message during the Undo keeps them – a caught one stays in the Blocked folder (owner's test: a message sent again while the Undo showed was screened as caught, then the delete took the catch away and it landed on the list)
                     database.flags().delete(keyed.filter { (id, _) -> !store.hasMessages(id) }.map { it.second })
                     // Their notifications go with them (review)
-                    threadsDeleted(threads)
+                    threadsDeleted(threads, keyed.toMap())
                 }
                 store.delete(keys)
                 // What the app kept about them goes too
-                database.meta().deleteAll(keys.toList() + keys.map { "late:$it" })
+                database.meta().deleteAll(metaKeys(keys))
                 database.sending().delete(keys.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
                 // A conversation left without messages is gone: its shortcut too
                 deleted()
@@ -87,6 +87,12 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
         const val THREAD = "thread:"
 
         fun thread(threadId: Long): String = "$THREAD$threadId"
+
+        /** What the app keeps about [messages] ("sms:12", "mms:7"): their own rows, their "late:" marks, and an MMS's download and send states (review: a deleted MMS waiting for data kept the data watch going). */
+        private fun metaKeys(messages: Collection<String>): List<String> = messages.flatMap { key ->
+            val mms = key.removePrefix("mms:").takeIf { key.startsWith("mms:") }
+            listOf(key, "late:$key") + if (mms != null) listOf("mms-download:$mms", "mms-send:$mms", "mms-send:at:$mms") else emptyList()
+        }
 
         private const val TAG = "DeleteQueue"
         private const val LINGER = 1_000L

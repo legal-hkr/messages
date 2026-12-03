@@ -85,6 +85,8 @@ private fun FlashDialogs(onDone: () -> Unit) {
     val (id, flash) = shown
     // One answer per message: a second tap while it is written does nothing
     var busy by remember(id) { mutableStateOf(false) }
+    // The provider refused the save: said in the dialog, which stays (review: it came back unchanged, and Close then lost it)
+    var saveFailed by remember(id) { mutableStateOf(false) }
     val close: () -> Unit = {
         if (!busy) {
             busy = true
@@ -113,17 +115,24 @@ private fun FlashDialogs(onDone: () -> Unit) {
                         FlashMessages.remove(app, id)
                         MessageNotifications.cancelFlash(app, id)
                     }
+                    stored
+                }.let { stored ->
+                    if (stored == null) {
+                        saveFailed = true
+                        busy = false
+                        return@launch
+                    }
                 }
                 current = null
                 round++
             }
         }
     }
-    FlashDialog(sender, flash.body, onClose = close, onSave = save)
+    FlashDialog(sender, flash.body, saveFailed, onClose = close, onSave = save)
 }
 
 @Composable
-private fun FlashDialog(sender: String, text: String, onClose: () -> Unit, onSave: () -> Unit) {
+private fun FlashDialog(sender: String, text: String, saveFailed: Boolean, onClose: () -> Unit, onSave: () -> Unit) {
     AlertDialog(
         // Back closes it; a tap beside it doesn't (the message would be gone by accident)
         onDismissRequest = onClose,
@@ -133,6 +142,7 @@ private fun FlashDialog(sender: String, text: String, onClose: () -> Unit, onSav
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(text, style = MaterialTheme.typography.bodyLarge)
                 Text(stringResource(R.string.msg_flash_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (saveFailed) Text(stringResource(R.string.error_flash_not_saved), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = { DialogDismissButton(onClick = onClose) { Text(stringResource(R.string.button_close)) } },

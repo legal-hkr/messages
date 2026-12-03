@@ -38,7 +38,8 @@ class Screener(private val app: MessagesApplication) {
                 val rules = app.preferences.blocking.first()
                 val reason = if (!rules.active) null else Screening.decide(rules, sender(threadId, address, text))
                 if (reason != null) {
-                    val now = System.currentTimeMillis()
+                    // From a minute before: the message that caught it was stored a moment earlier (an MMS by the second), and the folder's 30 days remove only what came since the catch (review: a single spam SMS stayed for good)
+                    val now = System.currentTimeMillis() - CATCH_SLACK_MS
                     // Unpinned: it leaves the list (and Not spam mustn't make a sixth pin)
                     app.database.flags().update(key) { it.copy(caughtBy = reason.encode(), caughtAt = now, pinned = false) }
                     // A notification posted before it was caught goes too
@@ -57,6 +58,12 @@ class Screener(private val app: MessagesApplication) {
         app.database.flags().get(Conversations.key(app.store.participants(threadId)))?.caught == true
     } catch (_: Exception) {
         false
+    }
+
+    /** Whether a caught one-to-one conversation is exempt now – its person a contact, written to, an emergency number – and so leaves the folder rather than losing messages (review: the daily removal deleted a new contact's messages). */
+    fun exempt(threadId: Long, address: String): Boolean {
+        val sender = sender(threadId, address, "")
+        return sender.contact || sender.written || sender.emergency
     }
 
     /** Out of the folder by itself (exempt now): to the list, the rules may catch it again later. */
@@ -96,6 +103,7 @@ class Screener(private val app: MessagesApplication) {
     }
 
     private companion object {
+        const val CATCH_SLACK_MS = 60_000L
         const val TAG = "Screener"
     }
 }

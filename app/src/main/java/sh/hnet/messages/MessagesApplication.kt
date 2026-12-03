@@ -1,5 +1,6 @@
 package sh.hnet.messages
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import sh.hnet.messages.backup.BackupManager
 import sh.hnet.messages.sched.ScheduledMessages
 import sh.hnet.messages.share.Shared
@@ -23,7 +24,6 @@ import sh.hnet.messages.contacts.People
 import sh.hnet.messages.data.BlockedNumbers
 import sh.hnet.messages.data.DeleteQueue
 import sh.hnet.messages.data.DraftDao
-import sh.hnet.messages.data.MessageMeta
 import sh.hnet.messages.data.MessageMetaDao
 import sh.hnet.messages.data.MessagesDatabase
 import sh.hnet.messages.data.SendingDao
@@ -31,7 +31,6 @@ import sh.hnet.messages.mms.DataWatch
 import sh.hnet.messages.mms.MmsDownloads
 import sh.hnet.messages.mms.MmsSender
 import sh.hnet.messages.mms.OutgoingFiles
-import sh.hnet.messages.model.SendFailure
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.SendOutcome
 import sh.hnet.messages.model.Sim
@@ -48,7 +47,7 @@ import sh.hnet.messages.sms.SmsSender
 
 class MessagesApplication : Application() {
     /** Work that outlives a screen; lives as long as the process. */
-    val appScope = CoroutineScope(SupervisorJob())
+    val appScope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> Log.e("Messages", "Background work failed: ${e.javaClass.simpleName}") })
 
     val preferences: Preferences by lazy { Preferences(this) }
 
@@ -102,10 +101,15 @@ class MessagesApplication : Application() {
     val backup: BackupManager by lazy { BackupManager(this, getSharedPreferences("backup", MODE_PRIVATE)) }
 
     val deletes: DeleteQueue by lazy {
-        DeleteQueue(appScope, store, database, threadsDeleted = { ids ->
-            ids.forEach { MessageNotifications.cancelConversation(this, it, keepBubble = false) }
-            // A deleted conversation's scheduled messages go too (they would bring it back)
-            appScope.launch(Dispatchers.IO) { runCatching { scheduled.removeForThreads(ids) } }
+        DeleteQueue(appScope, store, database, threadsDeleted = { ids, keys ->
+            appScope.launch(Dispatchers.IO) {
+                // A thread a message came into during the Undo stays (`deleteThreads(upTo)`): its notification is that message's (review)
+                val gone = ids.filter { runCatching { !store.hasMessages(it) }.getOrDefault(true) }
+                gone.forEach { MessageNotifications.cancelConversation(this@MessagesApplication, it, keepBubble = false) }
+                // A deleted conversation's scheduled messages go too (they would bring it back), by its people – a scheduled message's thread id may be stale (review)
+                val goneKeys = gone.mapNotNull { keys[it] }.toSet()
+                runCatching { scheduled.removeForKeys(goneKeys) }
+            }
         }) { ConversationShortcuts.prune(this, store) }
     }
 
@@ -144,7 +148,7 @@ class MessagesApplication : Application() {
         // Messages left waiting for service by an earlier run (the job doesn't outlive a reboot): tried again soon; messages whose radio answer never came (a restart, a crash) become failed, to be sent again
         appScope.launch(Dispatchers.IO) {
             try {
-                store.failStaleOutbox(STALE_OUTBOX_MS).forEach { meta.put(MessageMeta("sms:$it", SendFailure.OTHER.name, null)) }
+                QueueJob.sweepOutbox(this@MessagesApplication)
                 if (store.queued().isNotEmpty()) {
                     QueueJob.schedule(this@MessagesApplication)
                     serviceWatch.start()
@@ -178,7 +182,7 @@ class MessagesApplication : Application() {
         PhoneNumbers.homeRegion = systemRegion()
     }
 
-    private companion object {
+    companion object {
         /** A message this long in the outbox lost its radio answer: sending takes seconds, a slow network a minute or two. */
         const val STALE_OUTBOX_MS = 10 * 60_000L
     }

@@ -30,6 +30,11 @@
 
     <!-- The apps handed things: Dialer, Contacts, the browser, mail and maps (package visibility) -->
     <queries>
+        <!-- The other messaging apps, so Settings can name the default one (review: it showed "None" while AOSP Messaging held the role) -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
         <!-- Photos picked in the family's Gallery when it is there (its picker, as in the rest of the family) -->
         <package android:name="sh.hnet.gallery" />
         <!-- Wireless emergency alerts' settings (Settings root): whichever cell broadcast app the phone has -->

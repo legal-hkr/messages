@@ -69,9 +69,10 @@ class ScheduledMessages(private val app: MessagesApplication) {
         runCatching { dao.all() }.getOrDefault(emptyList()).forEach(::arm)
     }
 
-    /** The scheduled messages of [threads] go with them (a deleted conversation: review – they would bring it back). */
-    suspend fun removeForThreads(threads: Collection<Long>) {
-        runCatching { dao.all() }.getOrDefault(emptyList()).filter { it.threadId in threads }.forEach { remove(it.id) }
+    /** The scheduled messages of the conversations [keys] (their people, [key]) go with them (a deleted conversation: review – they would bring it back). */
+    suspend fun removeForKeys(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        runCatching { dao.all() }.getOrDefault(emptyList()).filter { key(it) in keys }.forEach { remove(it.id) }
     }
 
     /** Sends [id] now – its alarm, or Send now –, once: taken off the list first, its files kept from the tidy until it is done. */

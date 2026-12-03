@@ -1,5 +1,7 @@
 package sh.hnet.messages.sms
 
+import android.content.Context
+import androidx.core.content.edit
 import android.Manifest
 import android.app.PendingIntent
 import android.content.Intent
@@ -53,7 +55,7 @@ class SmsSender(private val app: MessagesApplication) {
             Log.e(TAG, "Couldn't write a message to the outbox: ${e.javaClass.simpleName}")
             return null
         }
-        withContext(NonCancellable) { dispatch(id, threadId, address, body, sim, reports, attempt = 1) }
+        withContext(NonCancellable) { dispatch(id, threadId, address, body, sim, reports, nextAttempt()) }
         // A conversation with traffic is one the system knows (its shortcut, SPEC §5.12)
         ConversationShortcuts.push(app, app.store, app.people, threadId, app.preferences.display.first().avatarColors)
         return threadId
@@ -66,10 +68,10 @@ class SmsSender(private val app: MessagesApplication) {
         val row = app.store.smsRow(id) ?: return
         val reports = app.preferences.sending.first().deliveryReports && carrierReports(row.subId)
         if (!app.store.claimForResend(id, reports)) return
-        val attempt = (app.sending.get(id)?.attempt ?: 0) + 1
         withContext(NonCancellable) {
-            dispatch(id, row.threadId, row.address, row.body, row.subId, reports, attempt)
+            // The earlier reason goes before the try, so a refusal of this one keeps its own (review)
             app.meta.delete("sms:$id")
+            dispatch(id, row.threadId, row.address, row.body, row.subId, reports, nextAttempt())
         }
     }
 
@@ -102,6 +104,17 @@ class SmsSender(private val app: MessagesApplication) {
     /**
      * A part's result intent to [SmsStatusReceiver]: mutable, as the system adds the result's extras ("errorCode", the delivery report's PDU); explicit, and told apart by the message, the try and the part.
      */
+    /**
+     * A try's number, unique across messages and restarts (review: the provider may give a deleted message's row id to the next one, and a try counted per message from 1 let the old one's late report land on the new one).
+     */
+    private fun nextAttempt(): Int = synchronized(attempts) {
+        val next = (attempts.getInt(LAST_ATTEMPT, 0) + 1).let { if (it <= 0) 1 else it }
+        attempts.edit(commit = true) { putInt(LAST_ATTEMPT, next) }
+        next
+    }
+
+    private val attempts by lazy { app.getSharedPreferences("sending", Context.MODE_PRIVATE) }
+
     private fun statusIntent(action: String, id: Long, attempt: Int, part: Int): PendingIntent {
         val intent = Intent(action, "sms-status://$id/$attempt/$part".toUri(), app, SmsStatusReceiver::class.java)
             .putExtra(SmsStatusReceiver.EXTRA_ID, id)
@@ -132,6 +145,7 @@ class SmsSender(private val app: MessagesApplication) {
     }
 
     companion object {
+        private const val LAST_ATTEMPT = "last_attempt"
         private const val TAG = "SmsSender"
 
         /** How the platform counts [text] into parts (SPEC §4.3); the composer's counter and the details' type. */

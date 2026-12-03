@@ -1,5 +1,6 @@
 package sh.hnet.messages.sms
 
+import kotlinx.coroutines.withContext
 import android.telephony.ServiceState
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -45,7 +46,8 @@ class ServiceWatch(private val app: MessagesApplication) {
         if (!back) return
         app.appScope.launch(Dispatchers.IO) {
             // Nothing left waiting: no reason to watch
-            if (!QueueJob.sendWaiting(app)) stop()
+            // The role gone meanwhile (its SMS permission with it): stopped rather than failing on every change (review)
+            if (!runCatching { QueueJob.sendWaiting(app) }.getOrDefault(false)) withContext(Dispatchers.Main) { stop() }
         }
     }
 

@@ -23,6 +23,11 @@ object SendResults {
     /** `SmsManager.RESULT_ERROR_NO_SERVICE`. */
     const val RESULT_ERROR_NO_SERVICE = 4
 
+    /** `SmsManager.RESULT_RADIO_NOT_AVAILABLE`, `RESULT_RIL_RADIO_NOT_AVAILABLE`, `RESULT_RIL_NETWORK_NOT_READY`: the radio isn't ready. */
+    const val RESULT_RADIO_NOT_AVAILABLE = 9
+    const val RESULT_RIL_RADIO_NOT_AVAILABLE = 100
+    const val RESULT_RIL_NETWORK_NOT_READY = 116
+
     /** `SmsManager.RESULT_ERROR_GENERIC_FAILURE`: the network refused, often with the carrier's cause as the intent's "errorCode". */
     const val RESULT_ERROR_GENERIC_FAILURE = 1
 
@@ -34,6 +39,8 @@ object SendResults {
         RESULT_OK -> SendOutcome.Sent
         RESULT_ERROR_RADIO_OFF -> SendOutcome.Queued(SendFailure.AIRPLANE)
         RESULT_ERROR_NO_SERVICE -> SendOutcome.Queued(SendFailure.NO_SERVICE)
+        // The radio not ready yet (a restart, a modem reset): it waits for service as without it (review)
+        RESULT_RADIO_NOT_AVAILABLE, RESULT_RIL_RADIO_NOT_AVAILABLE, RESULT_RIL_NETWORK_NOT_READY -> SendOutcome.Queued(SendFailure.NO_SERVICE)
         RESULT_ERROR_GENERIC_FAILURE -> if (errorCode > 0) SendOutcome.Failed(SendFailure.REJECTED, errorCode) else SendOutcome.Failed(SendFailure.OTHER, result)
         else -> SendOutcome.Failed(SendFailure.OTHER, result)
     }

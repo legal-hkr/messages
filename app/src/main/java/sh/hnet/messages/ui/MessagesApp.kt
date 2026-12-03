@@ -355,13 +355,14 @@ fun MessagesApp(request: OpenRequest?) {
                         ConversationScreen(
                             model,
                             onBack = back,
-                            onOpenDetails = { stack.add(Screen.Details(key.threadId)) },
+                            // The thread the conversation shows now: a send after its last message went makes a new one (review)
+                            onOpenDetails = { stack.add(Screen.Details(model.threadNow())) },
                             onMessageNumber = messageNumber,
                             onDelete = deleteWithUndo,
                             onOpenSendingSettings = { stack.add(Screen.SettingsSending) },
                             onLeave = leaveConversation,
-                            onSearch = { stack.add(Screen.Search(key.threadId)) },
-                            onMedia = { stack.add(Screen.Media(key.threadId)) },
+                            onSearch = { stack.add(Screen.Search(model.threadNow())) },
+                            onMedia = { stack.add(Screen.Media(model.threadNow())) },
                             onForward = forward,
                             at = key.at,
                             atDetails = key.details,

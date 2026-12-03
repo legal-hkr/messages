@@ -190,7 +190,8 @@ class MmsDownloads(private val app: MessagesApplication) {
                 app.meta.delete(key(id))
                 acknowledge(row, conf, auto)
                 // The notification row's own notification gives way to the message's
-                if (row.threadId != threadId) MessageNotifications.cancelConversation(app, row.threadId, keepBubble = false)
+                // The sender's own conversation keeps its notification of other unread messages (review)
+                if (row.threadId != threadId) notify(row.threadId, alert = false)
                 if (row.threadId != threadId) {
                     // Moved to a group (a notification names only the sender, so a rule took it for one-to-one; review): the catch goes with it when nothing else is left there
                     if (notifiedFrom.isNotEmpty() && !app.store.hasMessages(row.threadId)) app.screener.release(Conversations.key(notifiedFrom))
@@ -234,7 +235,8 @@ class MmsDownloads(private val app: MessagesApplication) {
             }
             else -> Unit
         }
-        notify(threadId, alert = tries == 1)
+        // Said once, at the first automatic failure (review: it came back with every try for hours, also after the user swiped it away); the bubble shows the state
+        if (tries == 1 && !isManual(code)) notify(threadId, alert = true)
     }
 
     /** Tries again every MMS waiting for data or for another try, and any download left without an answer (the job). */
@@ -246,6 +248,9 @@ class MmsDownloads(private val app: MessagesApplication) {
                 try {
                     // One in the Blocked folder waits for the user's Download (review: a caught conversation's earlier MMS went on downloading)
                     if (state(row.id) in setOf(MmsState.WAITING_FOR_DATA, MmsState.RETRYING, MmsState.DOWNLOADING) && app.screener.isCaught(row.threadId)) return@forEach
+                    // Not abroad when the setting says so, unless the user asked for it (review: one started at home went on downloading in roaming)
+                    val asked = isManual(app.meta.get(key(row.id))?.code)
+                    if (!asked && !shouldDownload(row.subId)) return@forEach
                     when (state(row.id)) {
                         MmsState.WAITING_FOR_DATA, MmsState.RETRYING -> download(row.id, auto = true)
                         MmsState.DOWNLOADING -> if (started[row.id]?.let { now - it >= STALE_MS } != false) download(row.id, auto = true)

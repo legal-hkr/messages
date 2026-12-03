@@ -130,7 +130,7 @@ fun ScheduledScreen(onBack: () -> Unit, onEdit: (List<String>, Long) -> Unit) {
                             val entry = withContext(Dispatchers.IO) { app.scheduled.remove(row.entry.id) } ?: return@launch
                             snackbars.currentSnackbarData?.dismiss()
                             // Off the main thread (review)
-                            if (snackbars.showSnackbar(cancelled, actionLabel = undoLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) app.appScope.launch(Dispatchers.IO) { app.scheduled.restore(entry) }
+                            if (snackbars.showSnackbar(cancelled, actionLabel = undoLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) app.appScope.launch(Dispatchers.IO) { runCatching { app.scheduled.restore(entry) } }
                         }
                     },
                 )

@@ -335,7 +335,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
                 text.isEmpty() -> null
                 else -> SmsCounting.counter(text, length, settings.withoutPolish)
             },
-            canSend = text.isNotBlank() || attached.isNotEmpty(),
+            canSend = text.isNotBlank() || attached.isNotEmpty() || mmsSubject(subjectText) != null,
             mms = mms,
             mmsCount = if (mms) packs(text, subjectText, sendable(attached), limits).size else 1,
             tooLarge = attached.firstOrNull { it.tooLarge },
@@ -565,11 +565,31 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             runCatching { app.drafts.delete(before) }
             // A new thread when the old one went: the screen follows the message there
             val sent = app.sender.send(address, text, subId)
-            if (sent != null && sent != thread.value) {
+            if (sent == null) {
+                // Not written (the provider refused it: storage full, the role gone): back into the composer and the draft, never lost (review)
+                notes.tryEmit(ComposerNote.NOT_SAVED)
+                withContext(Dispatchers.Main) { giveBack(text, null, emptyList(), null) }
+                return@launch
+            }
+            if (sent != thread.value) {
                 thread.value = sent
                 withContext(Dispatchers.Main) { if (visible.value) claim(sent) }
             }
         }
+    }
+
+    /**
+     * What couldn't be sent or scheduled back in the composer – merged with anything typed meanwhile, never over it – and kept at once as the draft (the screen may be gone, or the process may end). [at]: the scheduled time, back on its chip while it is still to come. Main thread.
+     */
+    private fun giveBack(text: String, subjectText: String?, attached: List<OutgoingAttachment>, at: Long?) {
+        if (text.isNotBlank()) {
+            val now = field.text.toString()
+            field.setTextAndPlaceCursorAtEnd(if (now.isBlank()) text else text.trimEnd() + "\n" + now)
+        }
+        subjectText?.let { if (subject.text.isEmpty()) subject.setTextAndPlaceCursorAtEnd(it) }
+        if (attached.isNotEmpty()) attachments.update { attached + it }
+        if (at != null && at > System.currentTimeMillis() && scheduleAt.value == null) scheduleAt.value = at
+        saveDraft()
     }
 
     /**
@@ -601,6 +621,8 @@ class ConversationViewModel(application: Application, threadId: Long, private va
         attachments.value = emptyList()
         val before = thread.value
         val addresses = state.value.addresses
+        // Its files kept from the start's tidy while they are sent: the draft that named them goes first (review)
+        val held = OutgoingFiles.hold(attached)
         app.appScope.launch(Dispatchers.IO) {
             runCatching { app.drafts.delete(before) }
             // The thread asked for right before writing, as for an SMS: a conversation whose messages were all deleted lost its thread
@@ -644,7 +666,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
                     saveDraft()
                 }
             }
-        }
+        }.invokeOnCompletion { OutgoingFiles.release(held) }
     }
 
     /** Separate messages written (SPEC §5.6): to how many, and for how many they couldn't be (theirs wait as drafts); the screen goes back to the list, saying so. */
@@ -724,18 +746,33 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             runCatching { app.drafts.delete(before) }
             draftStamp = 0L
             runCatching { app.scheduled.add(entry) }.onFailure {
-                // Not kept: what was written comes back as the draft, never lost (review)
+                // Not kept: back into the composer with its time and saved as the draft from there (review: a draft written behind the cleared composer went with its next save)
                 Log.e(TAG, "Couldn't schedule a message: ${it.javaClass.simpleName}")
-                runCatching { app.drafts.put(Draft.of(before, entry.text, entry.recipients, entry.subject, entry.attachments)) }
                 notes.tryEmit(ComposerNote.NOT_SAVED)
+                withContext(Dispatchers.Main) { giveBack(entry.text, entry.subject, attachedNow, entry.at) }
             }
         }
     }
 
     /** Edit (SPEC §5.13): the scheduled message back in the composer with its time, after anything typed; it is no longer scheduled until Send again. */
     fun editScheduled(id: Long) {
-        viewModelScope.launch {
+        // In the app's scope: a screen closed right after Edit doesn't leave it taken off and nowhere (review)
+        app.appScope.launch(Dispatchers.Main) {
             val entry = withContext(Dispatchers.IO) { runCatching { app.scheduled.remove(id) }.getOrNull() } ?: return@launch
+            if (cleared) {
+                // The screen went meanwhile: its conversation's draft takes it, after a draft there
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val draft = app.drafts.get(thread.value)
+                        val text = listOfNotNull(draft?.text?.takeIf { it.isNotBlank() }, entry.text.takeIf { it.isNotBlank() }).joinToString("\n")
+                        val before = draft?.attachments?.let { runCatching { Json.decodeFromString<List<OutgoingAttachment>>(it) }.getOrNull() }.orEmpty()
+                        val kept = runCatching { Json.decodeFromString<List<OutgoingAttachment>>(entry.attachments) }.getOrNull().orEmpty()
+                        val all = before + kept
+                        app.drafts.put(Draft.of(thread.value, text, entry.recipients, draft?.subject ?: entry.subject, if (all.isEmpty()) "" else Json.encodeToString(all)))
+                    }
+                }
+                return@launch
+            }
             // Its people, whatever this screen's thread knows (a thread gone meanwhile has none; review)
             if (known.isEmpty()) known = entry.recipients
             val now = field.text.toString()
@@ -825,6 +862,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
         subject.clearText()
         attachments.value = emptyList()
         val before = thread.value
+        val held = OutgoingFiles.hold(attachedNow)
         app.appScope.launch(Dispatchers.IO) {
             runCatching { app.drafts.delete(before) }
             val people = runCatching { Sims.withoutOwn(app, everyone) }.getOrDefault(everyone)
@@ -862,7 +900,7 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             // Each MMS took its own copy of the files when it was written; drafts left for someone keep theirs
             if (failed.isEmpty()) attachedNow.forEach { OutgoingFiles.remove(app, it) }
             sentSeparately.tryEmit(SeparateResult(people.size - failed.size, failed.size))
-        }
+        }.invokeOnCompletion { OutgoingFiles.release(held) }
     }
 
     /** Pictures, videos and files from the photo picker, the file picker, the camera or the keyboard, prepared for an MMS; at most [MmsPacking.MAX_ATTACHMENTS] in all. */

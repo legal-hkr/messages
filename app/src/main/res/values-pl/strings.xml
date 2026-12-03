@@ -449,6 +449,7 @@
     <string name="button_start">Zacznij</string>
     <string name="button_copy">Kopiuj</string>
     <string name="msg_copied">Skopiowano</string>
+    <string name="error_flash_not_saved">Nie udało się zapisać wiadomości. Spróbuj ponownie albo skopiuj tekst przed zamknięciem.</string>
     <string name="label_rule_line">Reguła: %1$s</string>
     <string name="label_rule_reason_unknown">nieznani nadawcy</string>
     <string name="label_rule_reason_names">nadawcy z nazwą</string>

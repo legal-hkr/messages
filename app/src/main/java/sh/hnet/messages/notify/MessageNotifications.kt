@@ -364,7 +364,7 @@ object MessageNotifications {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_ERROR)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(TAG_REPLY_NOT_SENT, addresses.joinToString(",").hashCode(), notification)
+        context.getSystemService(NotificationManager::class.java).notify(TAG_REPLY_NOT_SENT, (addresses.joinToString(",") + text).hashCode(), notification)
     }
 
     fun cancelNotSent(context: Context, threadId: Long) {

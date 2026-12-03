@@ -2,6 +2,8 @@
 
 package sh.hnet.messages.ui.settings
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import android.app.LocaleManager
 import android.content.Context
 import android.os.LocaleList
@@ -109,9 +111,12 @@ fun ResetScreen(onBack: () -> Unit) {
             onConfirm = {
                 confirming = false
                 scope.launch {
-                    app.preferences.restoreDefaults()
-                    // The SIM chosen per conversation is a setting too (SPEC §5.17.9); messages and drafts stay
-                    runCatching { app.database.sims().deleteAll() }
+                    // In the app's scope: leaving the page at once doesn't stop it halfway (review)
+                    app.appScope.async(Dispatchers.IO) {
+                        app.preferences.restoreDefaults()
+                        // The SIM chosen per conversation is a setting too (SPEC §5.17.9); messages and drafts stay
+                        runCatching { app.database.sims().deleteAll() }
+                    }.await()
                     Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
                     // Last: a language change recreates the activity
                     if (currentLanguageTag(context).isNotEmpty()) setLanguage(context, "")

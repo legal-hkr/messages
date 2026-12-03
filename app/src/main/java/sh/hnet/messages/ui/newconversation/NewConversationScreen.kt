@@ -104,9 +104,9 @@ fun NewConversationScreen(model: NewConversationViewModel, onBack: () -> Unit, o
     LaunchedEffect(Unit) { focus.requestFocus() }
     var expanded by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     // With chips a tap adds one more; without, it opens the conversation at once (SPEC §5.5)
-    val add: (String, String, Long) -> Unit = { number, label, contactId -> model.add(PhoneNumberUtils.normalizeNumber(number).ifEmpty { number }, label, contactId) }
+    val add: (String, String, Long) -> Unit = { number, label, contactId -> model.add(normalized(number), label, contactId) }
     val pick: (String, String, Long) -> Unit = { number, label, contactId ->
-        if (chosen.isEmpty()) onPick(PhoneNumberUtils.normalizeNumber(number).ifEmpty { number }) else add(number, label, contactId)
+        if (chosen.isEmpty()) onPick(normalized(number)) else add(number, label, contactId)
     }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))) {
@@ -186,7 +186,7 @@ fun NewConversationScreen(model: NewConversationViewModel, onBack: () -> Unit, o
             Button(
                 // A complete number still in "To" goes too (review: it was left out)
                 onClick = {
-                    val typed = model.typedNow()?.takeIf { it.complete }?.number?.let { PhoneNumberUtils.normalizeNumber(it).ifEmpty { it } }
+                    val typed = model.typedNow()?.takeIf { it.complete }?.number?.let { normalized(it) }
                     onPickMany((chosen.map { it.number } + listOfNotNull(typed)).distinct())
                 },
                 modifier = Modifier.fillMaxWidth().padding(16.dp).height(56.dp),
@@ -334,3 +334,6 @@ private fun highlighted(text: String, range: IntRange?): AnnotatedString {
         append(text.substring(range.last + 1))
     }
 }
+
+/** A number as it is sent: without separators; a sender name with letters (a contact saved as "ING") as it is – normalizing turns letters into keypad digits, another address (review). */
+private fun normalized(number: String): String = if (number.any { it.isLetter() }) number.trim() else PhoneNumberUtils.normalizeNumber(number).ifEmpty { number }

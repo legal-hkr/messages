@@ -102,7 +102,7 @@ private fun BubbleApp(threadId: Long) {
     val model: ConversationViewModel = viewModel { ConversationViewModel(app, threadId) }
     // The app at this conversation, with a page over it when asked
     val openInApp: (String?, String?) -> Unit = { page, forward ->
-        val intent = ConversationShortcuts.intent(context, threadId)
+        val intent = ConversationShortcuts.intent(context, model.threadNow())
         page?.let { intent.putExtra(MainActivity.EXTRA_PAGE, it) }
         forward?.let { intent.putExtra(MainActivity.EXTRA_FORWARD, it) }
         runCatching { context.startActivity(intent) }

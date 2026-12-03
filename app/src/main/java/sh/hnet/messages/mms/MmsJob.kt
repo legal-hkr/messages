@@ -1,5 +1,6 @@
 package sh.hnet.messages.mms
 
+import androidx.core.content.edit
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -44,10 +45,16 @@ class MmsJob : JobService() {
         @Synchronized
         fun schedule(context: Context, delayMs: Long) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            val waiting = JOB_IDS.count { scheduler.getPendingJob(it) != null && scheduler.getPendingJobReason(it) != JobScheduler.PENDING_JOB_REASON_EXECUTING }
-            if (waiting >= 1) return
-            val id = JOB_IDS.firstOrNull { scheduler.getPendingJob(it) == null } ?: return
+            val due = System.currentTimeMillis() + delayMs
+            val state = context.getSharedPreferences("mms_job", Context.MODE_PRIVATE)
+            // A run already waits: it takes this one too – brought forward when this one is due sooner (review: a 30-minute wait held back a retry due in a minute)
+            val waiting = JOB_IDS.firstOrNull { scheduler.getPendingJob(it) != null && scheduler.getPendingJobReason(it) != JobScheduler.PENDING_JOB_REASON_EXECUTING }
+            if (waiting != null && due >= state.getLong(DUE, 0L)) return
+            val id = waiting ?: JOB_IDS.firstOrNull { scheduler.getPendingJob(it) == null } ?: return
             scheduler.schedule(JobInfo.Builder(id, ComponentName(context, MmsJob::class.java)).setMinimumLatency(delayMs).build())
+            state.edit { putLong(DUE, due) }
         }
+
+        private const val DUE = "due"
     }
 }

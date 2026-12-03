@@ -379,6 +379,8 @@ class PduParser(pduDataStream: ByteArray, private val parseContentDisposition: B
      */
     internal fun parseParts(pduDataStream: ByteArrayInputStream, depth: Int): PduBody? {
         val count = parseUnsignedInt(pduDataStream) // get the number of parts
+        // Not AOSP's: a message from the network with thousands of parts would make as many provider writes under the download's lock (review); no real MMS has this many
+        if (count < 0 || count > MAX_PARTS) return null
         val body = PduBody()
 
         repeat(count) {
@@ -597,6 +599,9 @@ class PduParser(pduDataStream: ByteArray, private val parseContentDisposition: B
     }
 
     companion object {
+        /** The most parts a message may have here. */
+        const val MAX_PARTS = 200
+
         // The next are WAP values defined in WSP specification.
         private const val QUOTE = 127
         private const val LENGTH_QUOTE = 31

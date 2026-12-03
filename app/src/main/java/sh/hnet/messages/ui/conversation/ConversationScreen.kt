@@ -272,6 +272,10 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val scheduledCancelled = stringResource(R.string.msg_scheduled_cancelled)
     val undoLabel = stringResource(R.string.button_undo)
     val scheduleAt by model.scheduleAt.collectAsStateWithLifecycle()
+    // The chosen time outlives the process with the screen's saved state (the composer's text comes back from the draft; review)
+    var savedScheduleAt by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) { savedScheduleAt?.let { at -> if (model.scheduleAt.value == null && at > System.currentTimeMillis()) model.scheduleAt.value = at } }
+    LaunchedEffect(scheduleAt) { savedScheduleAt = scheduleAt }
     val scheduledHere by model.scheduled.collectAsStateWithLifecycle()
     val canSchedule by model.canSchedule.collectAsStateWithLifecycle()
     val tooLargeSaid = composer.tooLarge?.let { large ->
@@ -349,7 +353,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val subtitle = when {
         state.group -> stringResource(R.string.label_people_count, state.addresses.size)
         single != null && Addresses.kind(single) == AddressKind.NAME -> stringResource(R.string.label_cant_reply)
-        single != null && state.people[single] == null && Addresses.kind(single) == AddressKind.NUMBER -> {
+        // Parsed once per number, not on every keystroke (the screen recomposes with the composer; review)
+        single != null && state.people[single] == null && Addresses.kind(single) == AddressKind.NUMBER -> remember(single, locale) {
             val region = Region.of(context)
             if (PhoneNumbers.isForeign(single, region)) PhoneNumbers.countryName(single, region, locale) else null
         }
@@ -557,7 +562,8 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                         view = { message, attachment ->
                             // The keyboard goes: it would stay over the viewer, and Back would only close it
                             focusManager.clearFocus()
-                            viewing = MediaPage(attachment.id, message.id, message.key, message.date, message.own, message.sender, attachment.contentType, attachment.kind == AttachmentKind.VIDEO, attachment.name)
+                            // Not while recording: a video's sound would go into the note (review)
+                            if (recording == null) viewing = MediaPage(attachment.id, message.id, message.key, message.date, message.own, message.sender, attachment.contentType, attachment.kind == AttachmentKind.VIDEO, attachment.name)
                         },
                         // The vCard handed to Contacts, which offers to add it
                         addContact = open,
@@ -851,7 +857,8 @@ private fun Messages(
             return@LaunchedEffect
         }
         // The list's first item is the spacer above the composer: the message's row is one further, laid at the list's bottom edge
-        list.scrollToItem(index + 1)
+        // The scheduled bubbles lie between the spacer and the newest message (review)
+        list.scrollToItem(index + 1 + scheduled.size)
         revealed = key
         // Two frames: the list lays the bubble out in the first, and its picture tells its place on screen once placed
         repeat(2) { withFrameNanos { } }

@@ -393,7 +393,7 @@
     <string name="menu_edit">Edit</string>
     <string name="menu_send_now">Send now</string>
     <string name="menu_cancel_scheduled">Cancel sending</string>
-    <string name="msg_scheduled_cancelled">Scheduled message cancelled</string>
+    <string name="msg_scheduled_cancelled">Scheduled message canceled</string>
     <string name="title_scheduled">Scheduled</string>
     <string name="msg_scheduled_empty">No scheduled messages</string>
     <string name="label_sent_late">%1$s (late)</string>
@@ -448,6 +448,7 @@
     <string name="button_start">Start</string>
     <string name="button_copy">Copy</string>
     <string name="msg_copied">Copied</string>
+    <string name="error_flash_not_saved">The message couldn’t be saved. Try again, or copy its text before closing.</string>
     <string name="label_rule_line">Rule: %1$s</string>
     <string name="label_rule_reason_unknown">unknown senders</string>
     <string name="label_rule_reason_names">sender names</string>

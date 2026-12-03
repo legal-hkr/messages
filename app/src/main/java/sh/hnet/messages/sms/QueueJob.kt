@@ -1,5 +1,8 @@
 package sh.hnet.messages.sms
 
+import sh.hnet.messages.data.MessageMeta
+import sh.hnet.messages.model.SendFailure
+import sh.hnet.messages.notify.MessageNotifications
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -22,6 +25,17 @@ class QueueJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val app = applicationContext as MessagesApplication
         work = app.appScope.launch(Dispatchers.IO) {
+            // The outbox's own run: only the sweep
+            if (params.jobId == SWEEP_ID) {
+                try {
+                    sweepOutbox(app)
+                } catch (_: Exception) {
+                    // The role gone: nothing of ours to sweep
+                } finally {
+                    jobFinished(params, false)
+                }
+                return@launch
+            }
             try {
                 // Nothing left waiting (sent, deleted): the next wait starts over at a minute
                 if (!sendWaiting(app)) succeeded(app)
@@ -41,6 +55,7 @@ class QueueJob : JobService() {
 
     companion object {
         private val JOB_IDS = listOf(1001, 1002)
+        private const val SWEEP_ID = 1003
         private const val ATTEMPT = "queue_attempt"
 
         private fun Context.state() = getSharedPreferences("queue", Context.MODE_PRIVATE)
@@ -70,6 +85,25 @@ class QueueJob : JobService() {
             val waiting = app.store.queued()
             waiting.forEach { app.sender.retry(it) }
             return waiting.isNotEmpty()
+        }
+
+        /**
+         * SMS handed to the radio whose answer never came (a restart, a crash, a process ended meanwhile; LOGIKA §6): after [MessagesApplication.STALE_OUTBOX_MS] they become failed – with "Not sent", as any failure (review: one sat as "Sending…" for days, as nothing swept the outbox after the start, and Retry doesn't take a sending one). Run at start and by its own job while anything is in the outbox.
+         */
+        suspend fun sweepOutbox(app: MessagesApplication) {
+            app.store.failStaleOutbox(MessagesApplication.STALE_OUTBOX_MS).forEach { id ->
+                app.meta.put(MessageMeta("sms:$id", SendFailure.OTHER.name, null))
+                app.store.smsRow(id)?.let { row -> if (!app.isVisible(row.threadId)) MessageNotifications.showNotSent(app, app.people, row.threadId, row.address) }
+            }
+            if (app.store.hasOutbox()) scheduleSweep(app)
+        }
+
+        /** The sweep's own run, once the newest message in the outbox can be stale. */
+        private fun scheduleSweep(context: Context) {
+            val job = JobInfo.Builder(SWEEP_ID, ComponentName(context, QueueJob::class.java))
+                .setMinimumLatency(MessagesApplication.STALE_OUTBOX_MS + 60_000L)
+                .build()
+            context.getSystemService(JobScheduler::class.java).schedule(job)
         }
 
         /** A message went, or none waits: the next wait starts over at a minute. */

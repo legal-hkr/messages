@@ -18,6 +18,9 @@ class ScheduledReceiver : BroadcastReceiver() {
                     ACTION_SEND -> intent.data?.host?.toLongOrNull()?.let { app.scheduled.send(it) }
                     Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> app.scheduled.resume()
                 }
+            } catch (e: Exception) {
+                // The role gone or the database refused: the next start sets the alarms again
+                android.util.Log.e("ScheduledReceiver", "Couldn't handle a scheduled message: ${e.javaClass.simpleName}")
             } finally {
                 pending.finish()
             }

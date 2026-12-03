@@ -61,6 +61,13 @@ class BlockedCleanupJob : JobService() {
             conversations.forEach { conversation ->
                 val key = Conversations.key(conversation.addresses)
                 val flags = caught[key] ?: return@forEach
+                // Exempt meanwhile (a contact now, written to): to the list, nothing removed
+                conversation.addresses.singleOrNull()?.let { address ->
+                    if (app.screener.exempt(conversation.threadId, address)) {
+                        app.screener.release(key)
+                        return@forEach
+                    }
+                }
                 val (deleted, left) = app.store.deleteCaught(conversation.threadId, flags.caughtAt ?: 0L, now - KEEP_MS)
                 if (deleted.isNotEmpty()) {
                     app.database.meta().deleteAll(deleted + deleted.map { ScheduledMessages.lateKey(it) })

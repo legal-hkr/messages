@@ -90,7 +90,8 @@ object ConversationShortcuts {
     fun prune(context: Context, store: MessageStore) {
         try {
             val manager = context.getSystemService(ShortcutManager::class.java)
-            val gone = manager.dynamicShortcuts.map { it.id }.filter { id ->
+            // Cached ones too: a long-lived shortcut pushed out of the dynamic slots stays in the system's Conversations and the share sheet (review)
+            val gone = manager.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED).map { it.id }.distinct().filter { id ->
                 val threadId = id.removePrefix(PREFIX).toLongOrNull() ?: return@filter false
                 store.participants(threadId).isEmpty()
             }

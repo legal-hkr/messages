@@ -94,10 +94,19 @@ object OutgoingFiles {
         null
     }
 
+    /** Files of messages being sent from the composer: the tidy leaves them (review: a cold start's tidy could take a day-old draft's files under its send). */
+    private val inUse: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    fun hold(attachments: List<OutgoingAttachment>): List<String> = attachments.map { it.file }.filter { it.isNotEmpty() }.also { inUse.addAll(it) }
+
+    fun release(files: List<String>) {
+        inUse.removeAll(files.toSet())
+    }
+
     /** At start: removes the attachment files no draft refers to (a conversation deleted with its draft, a send the process ended in), older than a day. */
     fun tidy(context: Context, drafts: List<sh.hnet.messages.data.Draft>, scheduled: List<sh.hnet.messages.data.Scheduled> = emptyList(), busy: Set<String> = emptySet()) {
         // The drafts' files and the scheduled messages' (SPEC §5.13: they wait for their time)
-        val used = (drafts.map { it.attachments } + scheduled.map { it.attachments }).flatMap { json -> runCatching { Json.decodeFromString<List<OutgoingAttachment>>(json) }.getOrNull().orEmpty() }.mapTo(HashSet()) { it.file } + busy
+        val used = (drafts.map { it.attachments } + scheduled.map { it.attachments }).flatMap { json -> runCatching { Json.decodeFromString<List<OutgoingAttachment>>(json) }.getOrNull().orEmpty() }.mapTo(HashSet()) { it.file } + busy + synchronized(inUse) { inUse.toSet() }
         val root = File(context.filesDir, "outgoing")
         val old = System.currentTimeMillis() - DAY_MS
         root.listFiles()?.forEach { dir ->
