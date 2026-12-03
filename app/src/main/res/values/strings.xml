@@ -23,7 +23,7 @@
     <string name="desc_settings_reset">Every setting returns to its default, and the app follows the system language. Messages and contacts stay unchanged.</string>
     <string name="button_restore_defaults">Restore defaults</string>
     <string name="title_confirm_restore_defaults">Restore defaults?</string>
-    <string name="msg_confirm_restore_defaults">Every setting will return to its default, and the app will follow the system language. Messages and contacts will stay as they are.</string>
+    <string name="msg_confirm_restore_defaults">Every setting will return to its default, and the app will follow the system language. Messages and contacts will stay unchanged.</string>
     <string name="button_restore">Restore</string>
     <string name="msg_defaults_restored">Default settings restored</string>
     <string name="title_about_license">License</string>

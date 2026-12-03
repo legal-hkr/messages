@@ -126,7 +126,7 @@
     <string name="msg_waiting_retry">Oczekiwanie na zasięg. Dotknij, aby wysłać teraz.</string>
     <string name="msg_still_no_service">Nadal brak zasięgu</string>
     <string name="msg_tap_to_retry">Dotknij, aby spróbować ponownie.</string>
-    <string name="label_draft">Wersja robocza:</string>
+    <string name="label_draft">Szkic:</string>
     <string name="title_selected">Wybrano: %1$d</string>
     <string name="content_description_close_selection">Zakończ zaznaczanie</string>
     <string name="tooltip_share">Udostępnij</string>
@@ -234,7 +234,7 @@
     <string name="hint_group_mms">Wiadomość MMS do grupy</string>
     <string name="hint_separate_sms">Osobne SMS-y (osoby: %1$d)</string>
     <string name="msg_sent_separately">Wysłano (osoby: %1$d)</string>
-    <string name="msg_sent_separately_partly">Wysłano (osoby: %1$d). Pozostałe (osoby: %2$d) zapisano jako wersje robocze w ich rozmowach.</string>
+    <string name="msg_sent_separately_partly">Wysłano (osoby: %1$d). Pozostałe (osoby: %2$d) zapisano jako szkice w ich rozmowach.</string>
     <string name="title_several_people">Wiadomości do kilku osób</string>
     <string name="label_mode_group_mms">Grupa MMS</string>
     <string name="desc_mode_group_mms">Każdy widzi odpowiedzi wszystkich.</string>
