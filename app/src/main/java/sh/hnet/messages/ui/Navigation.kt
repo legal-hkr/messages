@@ -19,6 +19,9 @@ sealed interface Screen : NavKey {
     /** The archived conversations (SPEC §5.10). */
     @Serializable data object Archive : Screen
 
+    /** Scheduled messages (SPEC §5.13). */
+    @Serializable data object Scheduled : Screen
+
     /** The Blocked folder (SPEC §5.11). */
     @Serializable data object Blocked : Screen
     /** A conversation; [delivery]: the token of a link's text or shared content waiting for it (`MessagesApplication.pendingBodies`, `pendingShares`); [at]: the message to open it at (a search result), which pulses once; [session] tells a second opening at the same message from the first (review: the same key kept its old state and didn't jump). */

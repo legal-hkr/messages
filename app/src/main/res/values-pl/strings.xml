@@ -114,7 +114,6 @@
     <!-- Pole wiadomości, wysyłanie, działania na wiadomościach i szczegóły, Ustawienia › Wysyłanie -->
     <string name="hint_text_message">Wiadomość SMS</string>
     <string name="content_description_send">Wyślij</string>
-    <string name="label_counter">%1$d/%2$d</string>
     <string name="label_parts_counter">Części: %1$d (%2$d/%3$d)</string>
     <string name="label_without_polish">Bez polskich znaków</string>
     <plurals name="content_description_parts">
@@ -385,6 +384,22 @@
     <string name="menu_show_as_bubble">Pokaż jako dymek</string>
     <string name="content_description_open_in_app">Otwórz w aplikacji</string>
     <string name="button_copy_code">Kopiuj kod</string>
+    <string name="button_schedule">Zaplanuj</string>
+    <string name="content_description_schedule_send">Zaplanuj wysłanie</string>
+    <string name="content_description_remove_schedule">Wyślij od razu</string>
+    <string name="label_schedule_tomorrow">Jutro, %1$s</string>
+    <string name="label_schedule_day">%1$s, %2$s</string>
+    <string name="label_schedule_pick">Wybierz datę i godzinę</string>
+    <string name="msg_time_passed">Ten termin już minął. Wybierz inny.</string>
+    <string name="label_scheduled_for">Zaplanowano: %1$s</string>
+    <string name="label_attachments_count">Załączniki (%1$d)</string>
+    <string name="menu_edit">Edytuj</string>
+    <string name="menu_send_now">Wyślij teraz</string>
+    <string name="menu_cancel_scheduled">Anuluj wysłanie</string>
+    <string name="msg_scheduled_cancelled">Anulowano zaplanowaną wiadomość</string>
+    <string name="title_scheduled">Zaplanowane</string>
+    <string name="msg_scheduled_empty">Brak zaplanowanych wiadomości</string>
+    <string name="label_sent_late">%1$s (z opóźnieniem)</string>
     <string name="label_rule_line">Reguła: %1$s</string>
     <string name="label_rule_reason_unknown">nieznani nadawcy</string>
     <string name="label_rule_reason_names">nadawcy z nazwą</string>

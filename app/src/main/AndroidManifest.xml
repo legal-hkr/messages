@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <!-- Voice notes (W5, LOGIKA D4): granted with the SMS role; the microphone only between the user's tap on the mic and Stop -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Scheduled messages (SPEC §5.13): exact alarms, granted at install as Clock's (LOGIKA D3), and setting them again after a reboot -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Media3 merges this in for streaming; the viewer plays only MMS parts on the phone (as Gallery) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <!-- Media3 merges this in for playback with the screen off; the viewer plays only on screen and keeps it on (as Gallery) -->
@@ -160,6 +163,16 @@
             android:name=".mms.MmsJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Scheduled messages: their alarms, and after a reboot or an update every alarm set again -->
+        <receiver
+            android:name=".sched.ScheduledReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The Blocked folder's daily removal of old caught messages -->
         <service

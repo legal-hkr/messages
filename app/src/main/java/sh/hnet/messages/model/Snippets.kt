@@ -13,6 +13,9 @@ sealed interface Snippet {
     /** A received MMS not downloaded yet. */
     data object NotDownloaded : Snippet
 
+    /** A scheduled message waits (SPEC §5.2.1, §5.13): "Scheduled: Mon 8:00", the soonest. */
+    data class Scheduled(val at: Long) : Snippet
+
     /** The conversation's unsent text: "Draft:" before it (SPEC §5.2.1). */
     data class Draft(val text: String) : Snippet
 
@@ -34,7 +37,7 @@ sealed interface Who {
 
 object Snippets {
     /** [draft] wins over everything but a failed message (SPEC §5.2.1). */
-    fun of(message: Message, group: Boolean, draft: String? = null): Snippet {
+    fun of(message: Message, group: Boolean, draft: String? = null, scheduledAt: Long? = null): Snippet {
         if (message.box == Box.FAILED) return Snippet.Failed
         draft?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { return Snippet.Draft(it) }
         when (message.box) {
@@ -42,6 +45,8 @@ object Snippets {
             Box.QUEUED -> return Snippet.Queued
             else -> Unit
         }
+        // After the states, before the content (LOGIKA §5)
+        scheduledAt?.let { return Snippet.Scheduled(it) }
         if (message.pending != null) return Snippet.NotDownloaded
         val who = when {
             message.own -> Who.You

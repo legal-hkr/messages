@@ -1,5 +1,6 @@
 package sh.hnet.messages.ui.list
 
+import sh.hnet.messages.sched.ScheduledMessages
 import sh.hnet.messages.model.RuleReason
 import android.app.Application
 import android.util.Log
@@ -100,6 +101,14 @@ class ConversationListViewModel(application: Application, private val folder: Li
         }
     }
 
+    /** The soonest scheduled message by conversation (its people's key), as read last with the drafts. */
+    @Volatile
+    private var soonest: Map<String, Long> = emptyMap()
+
+    /** Whether anything is scheduled (the app menu's Scheduled, SPEC §5.13). */
+    val anyScheduled: StateFlow<Boolean> = app.database.scheduled().observeAll().map { it.isNotEmpty() }.catch { emit(false) }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     /** Rows read last, kept through a read that fails. */
     private var last: ListState.Ready? = null
 
@@ -109,6 +118,8 @@ class ConversationListViewModel(application: Application, private val folder: Li
             // Names and avatars change the rows; the swipes don't (review: a swipe's setting read every conversation again)
             .combine(app.preferences.display.map { it.lastFirst to it.avatarColors }.distinctUntilChanged()) { _, _ -> }
             .combine(app.drafts.observeAll()) { _, drafts -> drafts.associate { it.threadId to it.text.ifBlank { it.subject?.takeIf(String::isNotBlank) ?: if (it.attachments.isNotEmpty()) MMS_DRAFT else "" } } }
+            // The soonest scheduled message of each conversation (SPEC §5.13): its snippet
+            .combine(app.database.scheduled().observeAll().catch { emit(emptyList()) }) { drafts, scheduled -> soonest = scheduled.groupBy { ScheduledMessages.key(it) }.mapValues { (_, list) -> list.minOf { it.at } }; drafts }
             // Two SIMs: each conversation's SIM by name (SPEC §5.2.1), its remembered one else its newest message's
             .combine(app.simList) { drafts, sims -> drafts to sims }
             .combine(app.database.sims().observeAll().catch { emit(emptyList()) }) { (drafts, sims), remembered -> Triple(drafts, sims, remembered.associateBy { it.addresses }) }
@@ -125,7 +136,7 @@ class ConversationListViewModel(application: Application, private val folder: Li
     private fun read(drafts: Map<Long, String>, sims: List<Sim>, remembered: Map<String, ConversationSim>): ListState = try {
         val rows = app.store.conversations().map { conversation ->
             val people = conversation.addresses.mapNotNull { address -> app.people.of(address)?.let { address to it } }.toMap()
-            val snippet = Snippets.of(conversation.latest, conversation.group, drafts[conversation.threadId])
+            val snippet = Snippets.of(conversation.latest, conversation.group, drafts[conversation.threadId], soonest[Conversations.key(conversation.addresses)])
             // A group member's first name, for a reaction's snippet too (review)
             val who = (snippet as? Snippet.Content)?.who ?: (snippet as? Snippet.Reacted)?.who
             val member = (who as? Who.Member)?.address?.let { address ->

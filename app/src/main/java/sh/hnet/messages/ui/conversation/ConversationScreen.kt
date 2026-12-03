@@ -268,6 +268,12 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
     val unreadable = stringResource(R.string.msg_attachment_unreadable)
     val tooMany = stringResource(R.string.msg_too_many_attachments, MmsPacking.MAX_ATTACHMENTS)
     val notSaved = stringResource(R.string.msg_mms_not_saved)
+    val timePassed = stringResource(R.string.msg_time_passed)
+    val scheduledCancelled = stringResource(R.string.msg_scheduled_cancelled)
+    val undoLabel = stringResource(R.string.button_undo)
+    val scheduleAt by model.scheduleAt.collectAsStateWithLifecycle()
+    val scheduledHere by model.scheduled.collectAsStateWithLifecycle()
+    val canSchedule by model.canSchedule.collectAsStateWithLifecycle()
     val tooLargeSaid = composer.tooLarge?.let { large ->
         val limit = Formatter.formatShortFileSize(context, composer.limits.budget)
         stringResource(if (large.kind == AttachmentKind.VIDEO) R.string.msg_video_too_large else R.string.msg_file_too_large, limit)
@@ -280,6 +286,7 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                 ComposerNote.TOO_LARGE -> tooLargeNow ?: return@collect
                 ComposerNote.TOO_MANY -> tooMany
                 ComposerNote.NOT_SAVED -> notSaved
+                ComposerNote.TIME_PASSED -> timePassed
             }
             snackbars.currentSnackbarData?.dismiss()
             snackbars.showSnackbar(text, duration = SnackbarDuration.Short)
@@ -574,6 +581,16 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     },
                     onMessageNumber = onMessageNumber,
                     onReactions = { key -> reactionsOf = key },
+                    scheduled = scheduledHere,
+                    onScheduledEdit = model::editScheduled,
+                    onScheduledSendNow = model::sendScheduledNow,
+                    onScheduledCancel = { id ->
+                        messageScope.launch {
+                            val undo = model.cancelScheduled(id) ?: return@launch
+                            snackbars.currentSnackbarData?.dismiss()
+                            if (snackbars.showSnackbar(scheduledCancelled, actionLabel = undoLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+                        }
+                    },
                     top = if (unknown) {
                         { UnknownNumberCard(onBlock = block, onAddContact = { if (!Intents.addContact(context, single)) scope.launch { snackbars.showSnackbar(noApp, duration = SnackbarDuration.Short) } }) }
                     } else {
@@ -674,6 +691,11 @@ fun ConversationScreen(model: ConversationViewModel, onBack: () -> Unit, onOpenD
                     },
                     onChooseSim = model::chooseSim,
                     onDismissSimAsk = model::dismissSimAsk,
+                    scheduleAt = scheduleAt,
+                    canSchedule = canSchedule,
+                    onSchedule = { model.scheduleAt.value = it },
+                    onClearSchedule = { model.scheduleAt.value = null },
+                    onPastTime = { scope.launch { snackbars.showSnackbar(timePassed, duration = SnackbarDuration.Short) } },
                 )
             }
         }
@@ -789,6 +811,10 @@ private fun Messages(
     onLongPress: (Message) -> Unit,
     top: (@Composable () -> Unit)? = null,
     onReactions: (String) -> Unit = {},
+    scheduled: List<sh.hnet.messages.data.Scheduled> = emptyList(),
+    onScheduledEdit: (Long) -> Unit = {},
+    onScheduledSendNow: (Long) -> Unit = {},
+    onScheduledCancel: (Long) -> Unit = {},
 ) {
     // Newest first in a list drawn from the bottom: the conversation opens at its newest message and stays anchored there
     val rows = remember(state.items) { state.items.asReversed() }
@@ -834,6 +860,10 @@ private fun Messages(
     LazyColumn(state = list, reverseLayout = true, modifier = Modifier.fillMaxSize()) {
         // 16 dp between the last meta line and the composer (SPEC-sim-and-composer §8): 12 here and the composer's own 4 (the badge's room)
         item(key = "end", contentType = "end") { Spacer(Modifier.size(12.dp)) }
+        // Scheduled messages after the newest one, the soonest nearest to it (SPEC §5.13); the list is drawn from the bottom
+        items(scheduled.asReversed(), key = { "scheduled:${it.id}" }, contentType = { "scheduled" }) { entry ->
+            ScheduledBubble(entry, bubbleWidth, onEdit = { onScheduledEdit(entry.id) }, onSendNow = { onScheduledSendNow(entry.id) }, onCancel = { onScheduledCancel(entry.id) })
+        }
         items(rows, key = { it.key }, contentType = { when (it) { is ConversationItem.Day -> "day"; is ConversationItem.SimChange -> "sim"; is ConversationItem.Bubble -> "bubble" } }) { item ->
             when (item) {
                 is ConversationItem.Day -> DaySeparator(item)

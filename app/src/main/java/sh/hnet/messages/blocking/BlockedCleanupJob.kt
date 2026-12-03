@@ -1,5 +1,6 @@
 package sh.hnet.messages.blocking
 
+import sh.hnet.messages.sched.ScheduledMessages
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -62,7 +63,7 @@ class BlockedCleanupJob : JobService() {
                 val flags = caught[key] ?: return@forEach
                 val (deleted, left) = app.store.deleteCaught(conversation.threadId, flags.caughtAt ?: 0L, now - KEEP_MS)
                 if (deleted.isNotEmpty()) {
-                    app.database.meta().deleteAll(deleted)
+                    app.database.meta().deleteAll(deleted + deleted.map { ScheduledMessages.lateKey(it) })
                     app.database.sending().delete(deleted.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
                 }
                 if (!left) app.database.flags().delete(listOf(key))

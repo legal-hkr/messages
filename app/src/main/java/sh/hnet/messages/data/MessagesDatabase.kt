@@ -58,6 +58,48 @@ data class Sending(@PrimaryKey val smsId: Long, val attempt: Int, val parts: Int
 @Entity(tableName = "message_meta")
 data class MessageMeta(@PrimaryKey val key: String, val failure: String?, val code: Int?)
 
+/**
+ * A message to be sent later (SPEC §5.13, LOGIKA §13): kept here, not in the provider – other apps would show it as a draft or as sent –, until its exact alarm sends it the usual way.
+ *
+ * @param addresses The conversation's people, a line each
+ * @param mode How it goes: one person, one group MMS, or each their own (`GroupSend`), as the composer said when it was scheduled
+ * @param subId The SIM chosen then, or null for the conversation's own at the time
+ * @param attachments [sh.hnet.messages.model.OutgoingAttachment]s as JSON, their files in the conversation's folder of attachments
+ */
+@Entity(tableName = "scheduled")
+data class Scheduled(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val threadId: Long,
+    val addresses: String,
+    val mode: String,
+    val text: String,
+    val subject: String? = null,
+    val attachments: String = "",
+    val at: Long,
+    val subId: Int? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+) {
+    val recipients: List<String> get() = addresses.split('\n').filter { it.isNotBlank() }
+}
+
+@Dao
+interface ScheduledDao {
+    @Query("SELECT * FROM scheduled ORDER BY at")
+    fun observeAll(): Flow<List<Scheduled>>
+
+    @Query("SELECT * FROM scheduled ORDER BY at")
+    suspend fun all(): List<Scheduled>
+
+    @Query("SELECT * FROM scheduled WHERE id = :id")
+    suspend fun get(id: Long): Scheduled?
+
+    @Upsert
+    suspend fun put(scheduled: Scheduled): Long
+
+    @Query("DELETE FROM scheduled WHERE id = :id")
+    suspend fun delete(id: Long): Int
+}
+
 @Dao
 interface DraftDao {
     @Query("SELECT * FROM draft")
@@ -208,8 +250,8 @@ interface ConversationFlagsDao {
     }
 }
 
-/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments, 4 the conversations' pins, archive and mute, 5 the Blocked folder (the rule that caught a conversation, Not spam). */
-@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class, ConversationFlags::class], version = 5, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)])
+/** The app's own database: what the system's Telephony provider has no place for. Never backed up by the system. Version 2 adds the conversations' SIMs, 3 the drafts' subject and attachments, 4 the conversations' pins, archive and mute, 5 the Blocked folder (the rule that caught a conversation, Not spam), 6 the scheduled messages. */
+@Database(entities = [Draft::class, MessageMeta::class, Sending::class, ConversationSim::class, ConversationFlags::class, Scheduled::class], version = 6, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)])
 abstract class MessagesDatabase : RoomDatabase() {
     abstract fun drafts(): DraftDao
 
@@ -220,6 +262,8 @@ abstract class MessagesDatabase : RoomDatabase() {
     abstract fun sims(): ConversationSimDao
 
     abstract fun flags(): ConversationFlagsDao
+
+    abstract fun scheduled(): ScheduledDao
 
     companion object {
         @Volatile private var instance: MessagesDatabase? = null

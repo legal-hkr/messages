@@ -2,6 +2,7 @@
 
 package sh.hnet.messages.ui
 
+import sh.hnet.messages.ui.list.ScheduledScreen
 import sh.hnet.messages.MainActivity
 import sh.hnet.messages.ui.components.rememberDeleteWithUndo
 import sh.hnet.messages.data.DeleteQueue
@@ -290,6 +291,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onOpenSettings = { stack.add(Screen.Settings) },
                             onOpenArchive = { stack.add(Screen.Archive) },
                             onOpenBlocked = { stack.add(Screen.Blocked) },
+                            onOpenScheduled = { stack.add(Screen.Scheduled) },
                             onDelete = deleteWithUndo,
                             onUndoable = showUndoable,
                             onOpenAt = openAt,
@@ -304,6 +306,18 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.Archive> {
                         // A conversation opened from Archive comes back to it
                         ArchiveScreen(onBack = back, onOpenConversation = { stack.add(Screen.Conversation(it)) }, onDelete = deleteWithUndo, onUndoable = showUndoable)
+                    }
+                    entry<Screen.Scheduled> {
+                        // Edit: the conversation with that message back in its composer
+                        ScheduledScreen(onBack = back, onEdit = { people, id ->
+                            // Its conversation by its people, the thread the provider has now (review)
+                            if (opening?.isActive != true) opening = scope.launch {
+                                val threadId = withContext(Dispatchers.IO) { runCatching { app.store.threadFor(people.toSet()) }.getOrNull() } ?: return@launch
+                                val token = SystemClock.elapsedRealtimeNanos()
+                                app.pendingEdits.update { it + (token to id) }
+                                openConversation(stack, threadId, token)
+                            }
+                        })
                     }
                     entry<Screen.Blocked> {
                         // A conversation opened from the folder comes back to it

@@ -2,6 +2,7 @@
 
 package sh.hnet.messages.ui.list
 
+import sh.hnet.messages.ui.conversation.scheduledTime
 import androidx.compose.ui.platform.LocalConfiguration
 import sh.hnet.messages.model.PhoneNumbers
 import sh.hnet.messages.model.RulePrefixes
@@ -139,11 +140,11 @@ import sh.hnet.messages.ui.welcome.rememberAccess
  * The conversation list, the app's home (SPEC §5.2, boards 01–02): the access cards, then the pinned conversations as a group at the top, then every other one newest first – archived ones aside, on the Archive page. A long press selects (SPEC §5.2.4, as Contacts' list): the selection's bar and floating toolbar – Pin, Archive, Mark read or unread, Mute, Delete. Until search (3a-3) the top bar is the app's name with the app menu.
  */
 @Composable
-fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onOpenBlocked: () -> Unit, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit, onOpenAt: (Long, String) -> Unit) {
+fun ConversationListScreen(onOpenConversation: (Long) -> Unit, onNewConversation: () -> Unit, onOpenSettings: () -> Unit, onOpenArchive: () -> Unit, onOpenBlocked: () -> Unit, onOpenScheduled: () -> Unit = {}, onDelete: (Set<String>, String) -> Unit, onUndoable: (String, () -> Unit) -> Unit, onOpenAt: (Long, String) -> Unit) {
     val app = LocalContext.current.applicationContext as MessagesApplication
     // Made by hand: the default factory finds no one-argument constructor (review: the list crashed on start)
     val model: ConversationListViewModel = viewModel { ConversationListViewModel(app) }
-    ListPage(model, ListFolder.HOME, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onOpenBlocked = onOpenBlocked, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = onOpenAt)
+    ListPage(model, ListFolder.HOME, onBack = {}, onOpenConversation = onOpenConversation, onNewConversation = onNewConversation, onOpenSettings = onOpenSettings, onOpenArchive = onOpenArchive, onOpenBlocked = onOpenBlocked, onOpenScheduled = onOpenScheduled, onDelete = onDelete, onUndoable = onUndoable, onOpenAt = onOpenAt)
 }
 
 /** The Archive page (SPEC §5.10): the archived conversations, with the same rows, selection (Unarchive in Archive's place) and deletes. */
@@ -177,6 +178,7 @@ private fun ListPage(
     onDelete: (Set<String>, String) -> Unit,
     onUndoable: (String, () -> Unit) -> Unit,
     onOpenAt: (Long, String) -> Unit,
+    onOpenScheduled: () -> Unit = {},
 ) {
     val archive = folder == ListFolder.ARCHIVE
     val blocked = folder == ListFolder.BLOCKED
@@ -267,7 +269,7 @@ private fun ListPage(
                             searching = true
                         })
                     }
-                    AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenBlocked = onOpenBlocked, onOpenSettings = onOpenSettings, onUndoable = onUndoable)
+                    AppMenu(model, unread = rows.any { it.conversation.unread > 0 }, onOpenArchive = onOpenArchive, onOpenBlocked = onOpenBlocked, onOpenScheduled = onOpenScheduled, onOpenSettings = onOpenSettings, onUndoable = onUndoable)
                 },
                 scrollBehavior = scroll,
             )
@@ -450,14 +452,16 @@ private fun Loading() {
 
 /** The app menu (SPEC §3.1): Archive and Blocked; Mark all as read while something is unread (SPEC §5.2.5, with Undo); Settings. Scheduled and Blocked join with their stages. */
 @Composable
-private fun AppMenu(model: ConversationListViewModel, unread: Boolean, onOpenArchive: () -> Unit, onOpenBlocked: () -> Unit, onOpenSettings: () -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
+private fun AppMenu(model: ConversationListViewModel, unread: Boolean, onOpenArchive: () -> Unit, onOpenBlocked: () -> Unit, onOpenScheduled: () -> Unit, onOpenSettings: () -> Unit, onUndoable: (String, () -> Unit) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val showBlocked by model.showBlocked.collectAsStateWithLifecycle()
+    val anyScheduled by model.anyScheduled.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val markedRead = stringResource(R.string.msg_marked_read)
     val groups = buildList {
         // Blocked beside Archive, once a rule is on or something was caught (SPEC §5.11)
-        add(listOfNotNull(Triple(R.drawable.ic_archive, R.string.title_archive, onOpenArchive), if (showBlocked) Triple(R.drawable.ic_block, R.string.title_blocked_folder, onOpenBlocked) else null))
+        // Archive, Scheduled while something waits, Blocked (SPEC §3.1)
+        add(listOfNotNull(Triple(R.drawable.ic_archive, R.string.title_archive, onOpenArchive), if (anyScheduled) Triple(R.drawable.ic_schedule_send, R.string.title_scheduled, onOpenScheduled) else null, if (showBlocked) Triple(R.drawable.ic_block, R.string.title_blocked_folder, onOpenBlocked) else null))
         if (unread) {
             add(listOf(Triple(R.drawable.ic_mark_chat_read, R.string.menu_mark_all_read) {
                 scope.launch {
@@ -760,6 +764,7 @@ private fun SnippetLine(row: ConversationRow, unread: Boolean) {
         Snippet.Failed -> SnippetText(stringResource(R.string.label_not_sent), colors.error, FontWeight.Medium, R.drawable.ic_error)
         Snippet.Queued -> SnippetText(stringResource(R.string.label_waiting_service), color, weight)
         Snippet.NotDownloaded -> SnippetText(stringResource(R.string.label_mms_message), color, weight, R.drawable.ic_download)
+        is Snippet.Scheduled -> SnippetText(stringResource(R.string.label_scheduled_for, scheduledTime(LocalContext.current, snippet.at)), color, weight, R.drawable.ic_schedule_send)
         is Snippet.Draft -> {
             // "Draft:" in primary, medium (SPEC §5.2.1), then the text as the line's other snippets
             val text = buildAnnotatedString {

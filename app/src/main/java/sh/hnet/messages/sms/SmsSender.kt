@@ -34,7 +34,7 @@ class SmsSender(private val app: MessagesApplication) {
     /**
      * Sends [text] to [address]: without its Polish letters when Settings › Sending says so (never to an emergency number); with [subId], else the conversation's SIM as [SimPicker] tells it without asking (a reply from a notification, to a declined call). The thread is asked of the provider right before the message is written (a conversation whose messages were all deleted lost its thread meanwhile). Returns the thread it went into, or null when the provider refused to keep it.
      */
-    suspend fun send(address: String, text: String, subId: Int? = null): Long? {
+    suspend fun send(address: String, text: String, subId: Int? = null, written: (Long) -> Unit = {}): Long? {
         val settings = app.preferences.sending.first()
         val body = SmsCounting.outgoing(text, settings.withoutPolish, isEmergency(address))
         val threadId: Long
@@ -48,6 +48,7 @@ class SmsSender(private val app: MessagesApplication) {
             sim = Sims.real(subId ?: app.sims.subIdWithoutAsking(app.store.participants(threadId).ifEmpty { listOf(address) }, threadId, isEmergency(address)))
             reports = settings.deliveryReports && carrierReports(sim)
             id = app.store.insertOutgoing(threadId, address, body, sim, reports)?.lastPathSegment?.toLongOrNull() ?: return null
+            written(id)
         } catch (e: Exception) {
             Log.e(TAG, "Couldn't write a message to the outbox: ${e.javaClass.simpleName}")
             return null

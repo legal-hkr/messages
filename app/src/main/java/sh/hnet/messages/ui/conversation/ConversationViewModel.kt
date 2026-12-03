@@ -1,5 +1,7 @@
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.sched.ScheduledMessages
+import sh.hnet.messages.data.Scheduled
 import sh.hnet.messages.model.Reactions
 import sh.hnet.messages.model.Reaction
 import androidx.core.net.toUri
@@ -173,7 +175,7 @@ data class ComposerState(
 )
 
 /** What the composer says in a snackbar. */
-enum class ComposerNote { UNREADABLE, TOO_LARGE, TOO_MANY, NOT_SAVED }
+enum class ComposerNote { UNREADABLE, TOO_LARGE, TOO_MANY, NOT_SAVED, TIME_PASSED }
 
 /**
  * A conversation (SPEC §5.3, §5.4): its messages, the newest [PAGE] first, 50 more each time the screen nears the oldest one shown, read again after every change of the messages or the contacts; and its composer – the field, its draft kept in the app's database (LOGIKA D7) when the screen is left, the counter, sending. While the screen is resumed its received messages are marked read and its notifications go.
@@ -201,6 +203,9 @@ class ConversationViewModel(application: Application, threadId: Long, private va
 
     /** The attachments of the message being written (SPEC §5.4.6), prepared; kept with the draft. */
     val attachments = MutableStateFlow<List<OutgoingAttachment>>(emptyList())
+
+    /** The time chosen in Send's schedule menu (SPEC §5.13): Send then schedules the message for it; null sends now. */
+    val scheduleAt = MutableStateFlow<Long?>(null)
 
     /** Attachments being prepared (a picture made smaller takes a moment). */
     private val preparing = MutableStateFlow(0)
@@ -231,6 +236,14 @@ class ConversationViewModel(application: Application, threadId: Long, private va
             }
             // Only what was delivered to this opening (its token): another window's copy of the same conversation takes nothing (review)
             if (delivery == 0L) return@launch
+            // The Scheduled page's Edit: that message back in the composer with its time
+            launch {
+                app.pendingEdits.collect { edits ->
+                    val id = edits[delivery] ?: return@collect
+                    app.pendingEdits.update { it - delivery }
+                    editScheduled(id)
+                }
+            }
             // Shared or forwarded content (SPEC §5.16): the text into the field after what is there, the files as attachments in their order; never sent by itself
             launch {
                 app.pendingShares.collect { shares ->
@@ -512,6 +525,11 @@ class ConversationViewModel(application: Application, threadId: Long, private va
      * Sends what the field holds (SPEC §5.4) with the conversation's SIM ([chosen] when the menu Send opened gave it): the field empties and its draft goes at once; the message shows as "Sending…" when the provider has it. Two SIMs and none known for the conversation: the SIM menu opens instead, once.
      */
     fun send(chosen: Int? = null) {
+        // A time chosen: Send schedules (SPEC §5.13); the SIM, if none is known, is the sender's choice at the time
+        if (scheduleAt.value != null) {
+            schedule(chosen)
+            return
+        }
         val text = field.text.toString()
         // Several people (SPEC §5.6): one group MMS, or each their own message
         when (groupSendNow()) {
@@ -648,6 +666,97 @@ class ConversationViewModel(application: Application, threadId: Long, private va
         val addresses = state.value.addresses.takeIf { it.isNotEmpty() } ?: return {}
         val latest = newest(state.value).takeIf { it > 0 } ?: System.currentTimeMillis()
         return FlagsUndo.change(app, listOf(Conversations.key(addresses))) { _, flags -> if (on) flags.copy(archivedAt = latest, pinned = false) else flags.copy(archivedAt = null) }
+    }
+
+    /** This conversation's scheduled messages (SPEC §5.13), soonest first: their bubbles after its newest message. */
+    val scheduled: StateFlow<List<Scheduled>> = state.map { Conversations.key(it.addresses) }.distinctUntilChanged()
+        // By the conversation's people, not its thread id, which the provider may change (review)
+        .flatMapLatest { key -> if (key.isEmpty()) flowOf(emptyList()) else app.database.scheduled().observeAll().map { all -> all.filter { ScheduledMessages.key(it) == key } } }
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Whether Send offers its schedule menu: never to an emergency number (SPEC rule 8), only where the message can go; worked out off the main thread (asking whether a number is an emergency one is a call to the phone's process; review). */
+    val canSchedule: StateFlow<Boolean> = state.map { it.addresses }.distinctUntilChanged()
+        .map { people -> people.isNotEmpty() && people.all { Addresses.canReply(it) } && people.none { app.sender.isEmergency(it) } }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /**
+     * Send with a time chosen (SPEC §5.13): what the composer holds becomes a scheduled message – its text, subject and attachments (their files stay for it), how it goes (one person, a group MMS, each their own) and the SIM chosen –, the composer empties, and its alarm is set. A time gone meanwhile says so and nothing is scheduled.
+     */
+    fun schedule(chosen: Int? = null) {
+        val at = scheduleAt.value ?: return
+        if (at <= System.currentTimeMillis()) {
+            notes.tryEmit(ComposerNote.TIME_PASSED)
+            return
+        }
+        val attachedNow = attachments.value
+        if (attachedNow.any { it.tooLarge }) {
+            notes.tryEmit(ComposerNote.TOO_LARGE)
+            return
+        }
+        val people = state.value.addresses
+        val text = field.text.toString()
+        val subjectText = subject.text.toString().takeIf { it.isNotBlank() }
+        if (!canSchedule.value || preparing.value > 0 || (text.isBlank() && subjectText == null && attachedNow.isEmpty())) return
+        val simNow = sim.value
+        // Two SIMs and none known: asked as Send asks (review); the choice comes back through chooseSim
+        if (chosen == null && simNow.known && simNow.sims.size >= 2 && simNow.current == null) {
+            askingSim.value = true
+            return
+        }
+        val entry = Scheduled(
+            threadId = thread.value,
+            addresses = people.joinToString("\n"),
+            mode = groupSendNow().name,
+            text = text,
+            subject = subjectText,
+            attachments = if (attachedNow.isEmpty()) "" else Json.encodeToString(attachedNow),
+            at = at,
+            subId = chosen ?: simNow.current?.subId?.takeIf { simNow.known },
+        )
+        field.clearText()
+        subject.clearText()
+        attachments.value = emptyList()
+        scheduleAt.value = null
+        val before = thread.value
+        app.appScope.launch(Dispatchers.IO) {
+            runCatching { app.drafts.delete(before) }
+            draftStamp = 0L
+            runCatching { app.scheduled.add(entry) }.onFailure {
+                // Not kept: what was written comes back as the draft, never lost (review)
+                Log.e(TAG, "Couldn't schedule a message: ${it.javaClass.simpleName}")
+                runCatching { app.drafts.put(Draft.of(before, entry.text, entry.recipients, entry.subject, entry.attachments)) }
+                notes.tryEmit(ComposerNote.NOT_SAVED)
+            }
+        }
+    }
+
+    /** Edit (SPEC §5.13): the scheduled message back in the composer with its time, after anything typed; it is no longer scheduled until Send again. */
+    fun editScheduled(id: Long) {
+        viewModelScope.launch {
+            val entry = withContext(Dispatchers.IO) { runCatching { app.scheduled.remove(id) }.getOrNull() } ?: return@launch
+            // Its people, whatever this screen's thread knows (a thread gone meanwhile has none; review)
+            if (known.isEmpty()) known = entry.recipients
+            val now = field.text.toString()
+            field.setTextAndPlaceCursorAtEnd(if (now.isBlank()) entry.text else now.trimEnd() + "\n" + entry.text)
+            entry.subject?.let { if (subject.text.isEmpty()) subject.setTextAndPlaceCursorAtEnd(it) }
+            val kept = runCatching { Json.decodeFromString<List<OutgoingAttachment>>(entry.attachments) }.getOrNull().orEmpty()
+            attachments.update { it + kept }
+            scheduleAt.value = entry.at.takeIf { it > System.currentTimeMillis() }
+            saveDraft()
+        }
+    }
+
+    /** Send now (SPEC §5.13). */
+    fun sendScheduledNow(id: Long) {
+        app.appScope.launch(Dispatchers.IO) { runCatching { app.scheduled.send(id) } }
+    }
+
+    /** Cancel (SPEC §5.13): taken off at once; returns its Undo, which schedules it again. Its files stay for the Undo (the start's tidy takes them a day later). */
+    suspend fun cancelScheduled(id: Long): (() -> Unit)? {
+        val entry = withContext(Dispatchers.IO) { runCatching { app.scheduled.remove(id) }.getOrNull() } ?: return null
+        return { app.appScope.launch(Dispatchers.IO) { runCatching { app.scheduled.restore(entry) } } }
     }
 
     /** Show as bubble (SPEC §5.12): the conversation's notification posted with its bubble opened, the notification itself hidden. */
@@ -838,6 +947,8 @@ class ConversationViewModel(application: Application, threadId: Long, private va
 
     /** The mic tapped (the microphone allowed): records until [stopRecording], [cancelRecording] or the limit. False when the microphone can't be had. */
     fun startRecording(): Boolean {
+        // A voice note isn't scheduled with a time chosen before (its chip hides while recording; review)
+        scheduleAt.value = null
         if (recorder.recording) return true
         val now = limits.value
         val quality = mmsSettings.value.voiceQuality
@@ -1034,17 +1145,17 @@ class ConversationViewModel(application: Application, threadId: Long, private va
 }
 
 /** The text as an MMS carries it. */
-private fun mmsText(text: String): String = text.trim()
+internal fun mmsText(text: String): String = text.trim()
 
 /** The subject as an MMS carries it: not blank, else none. */
-private fun mmsSubject(subject: String): String? = subject.trim().takeIf { it.isNotEmpty() }
+internal fun mmsSubject(subject: String): String? = subject.trim().takeIf { it.isNotEmpty() }
 
 /** Whether what the composer holds goes as MMS (SPEC §5.4.4): an attachment, a subject, or more parts than the carrier wants as SMS. */
-private fun isMms(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): Boolean =
+internal fun isMms(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): Boolean =
     attached.isNotEmpty() || mmsSubject(subject) != null || (limits.textThreshold > 0 && text.isNotEmpty() && SmsSender.length(text).parts > limits.textThreshold)
 
 /** The MMS what the composer holds goes as – one function for the composer's count and for Send (review: they differed at the edge). */
-private fun packs(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): List<List<Int>> =
+internal fun packs(text: String, subject: String, attached: List<OutgoingAttachment>, limits: MmsLimits): List<List<Int>> =
     MmsPacking.pack(attached.map { it.size }, firstBytes(text, subject), limits.budget)
 
 /** What the badge and the ring count: the attachments that can go (one too large stops Send, review: it showed an MMS more and a full ring). */

@@ -95,8 +95,9 @@ object OutgoingFiles {
     }
 
     /** At start: removes the attachment files no draft refers to (a conversation deleted with its draft, a send the process ended in), older than a day. */
-    fun tidy(context: Context, drafts: List<sh.hnet.messages.data.Draft>) {
-        val used = drafts.flatMap { draft -> runCatching { Json.decodeFromString<List<OutgoingAttachment>>(draft.attachments) }.getOrNull().orEmpty() }.mapTo(HashSet()) { it.file }
+    fun tidy(context: Context, drafts: List<sh.hnet.messages.data.Draft>, scheduled: List<sh.hnet.messages.data.Scheduled> = emptyList(), busy: Set<String> = emptySet()) {
+        // The drafts' files and the scheduled messages' (SPEC §5.13: they wait for their time)
+        val used = (drafts.map { it.attachments } + scheduled.map { it.attachments }).flatMap { json -> runCatching { Json.decodeFromString<List<OutgoingAttachment>>(json) }.getOrNull().orEmpty() }.mapTo(HashSet()) { it.file } + busy
         val root = File(context.filesDir, "outgoing")
         val old = System.currentTimeMillis() - DAY_MS
         root.listFiles()?.forEach { dir ->

@@ -57,7 +57,7 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
                     // Their messages' own rows in the app's database too (an SMS id can come back; review)
                     val messages = threads.flatMap { store.messageKeys(it, upTo) }
                     store.deleteThreads(threads, upTo)
-                    database.meta().deleteAll(messages)
+                    database.meta().deleteAll(messages + messages.map { "late:$it" })
                     database.sending().delete(messages.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
                     threads.forEach { database.drafts().delete(it) }
                     // The flags only of conversations now gone: one that got a message during the Undo keeps them – a caught one stays in the Blocked folder (owner's test: a message sent again while the Undo showed was screened as caught, then the delete took the catch away and it landed on the list)
@@ -67,7 +67,7 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
                 }
                 store.delete(keys)
                 // What the app kept about them goes too
-                database.meta().deleteAll(keys.toList())
+                database.meta().deleteAll(keys.toList() + keys.map { "late:$it" })
                 database.sending().delete(keys.filter { it.startsWith("sms:") }.mapNotNull { it.removePrefix("sms:").toLongOrNull() })
                 // A conversation left without messages is gone: its shortcut too
                 deleted()

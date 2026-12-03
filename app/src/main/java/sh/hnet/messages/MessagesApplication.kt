@@ -1,5 +1,6 @@
 package sh.hnet.messages
 
+import sh.hnet.messages.sched.ScheduledMessages
 import sh.hnet.messages.share.Shared
 import sh.hnet.messages.blocking.BlockedCleanupJob
 import sh.hnet.messages.blocking.Screener
@@ -84,6 +85,9 @@ class MessagesApplication : Application() {
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
 
+    /** Scheduled messages and their alarms (SPEC §5.13). */
+    val scheduled: ScheduledMessages by lazy { ScheduledMessages(this) }
+
     /** The app's own blocking rules applied to received messages (SPEC §5.11). */
     val screener: Screener by lazy { Screener(this) }
 
@@ -91,7 +95,11 @@ class MessagesApplication : Application() {
     val blocked: BlockedNumbers by lazy { BlockedNumbers(this, appScope) }
 
     val deletes: DeleteQueue by lazy {
-        DeleteQueue(appScope, store, database, threadsDeleted = { ids -> ids.forEach { MessageNotifications.cancelConversation(this, it, keepBubble = false) } }) { ConversationShortcuts.prune(this, store) }
+        DeleteQueue(appScope, store, database, threadsDeleted = { ids ->
+            ids.forEach { MessageNotifications.cancelConversation(this, it, keepBubble = false) }
+            // A deleted conversation's scheduled messages go too (they would bring it back)
+            appScope.launch(Dispatchers.IO) { runCatching { scheduled.removeForThreads(ids) } }
+        }) { ConversationShortcuts.prune(this, store) }
     }
 
     /** Texts of `sms:` links waiting for their conversation's composer, by thread (SPEC §3.2): taken by the conversation when it shows, never sent by themselves. */
@@ -99,6 +107,9 @@ class MessagesApplication : Application() {
 
     /** Shared content waiting for its conversation's composer, by the opening's token (`Screen.Conversation.delivery`): taken only by the conversation opened for it – not by another window's copy of the same conversation (review). */
     val pendingShares = MutableStateFlow<Map<Long, Shared>>(emptyMap())
+
+    /** A scheduled message to put back into its conversation's composer (the Scheduled page's Edit), by the opening's token. */
+    val pendingEdits = MutableStateFlow<Map<Long, Long>>(emptyMap())
 
     /** The conversations on screen right now (resumed), each with how many screens show it – the app and a bubble may at once (review) –, whose new messages need no notification (SPEC §5.12). */
     private val visibleThreads = HashMap<Long, Int>()
@@ -121,6 +132,8 @@ class MessagesApplication : Application() {
         MessageNotifications.createChannels(this)
         // The Blocked folder's daily removal of what is older than 30 days
         BlockedCleanupJob.schedule(this)
+        // Scheduled messages: their alarms set again (a reboot or an update dropped them), what is due sent
+        appScope.launch(Dispatchers.IO) { if (Access.isDefaultSmsApp(this@MessagesApplication)) runCatching { scheduled.resume() } }
         // Messages left waiting for service by an earlier run (the job doesn't outlive a reboot): tried again soon; messages whose radio answer never came (a restart, a crash) become failed, to be sent again
         appScope.launch(Dispatchers.IO) {
             try {
@@ -146,7 +159,7 @@ class MessagesApplication : Application() {
                 // MMS left waiting for mobile data by an earlier run: watched again
                 if (runCatching { meta.waitingForData() }.getOrDefault(0) > 0) dataWatch.start()
                 // Attachment files no draft uses any more (a conversation deleted with its draft)
-                runCatching { OutgoingFiles.tidy(this@MessagesApplication, drafts.all()) }
+                runCatching { OutgoingFiles.tidy(this@MessagesApplication, drafts.all(), database.scheduled().all(), scheduled.busyFiles()) }
                 runCatching { OutgoingFiles.tidyCaptures(this@MessagesApplication) }
             }
         }

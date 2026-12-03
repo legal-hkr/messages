@@ -2,6 +2,7 @@
 
 package sh.hnet.messages.ui.conversation
 
+import sh.hnet.messages.sched.ScheduledMessages
 import sh.hnet.messages.model.Codes
 import android.content.ClipDescription
 import android.os.PersistableBundle
@@ -148,6 +149,8 @@ fun shareText(context: Context, text: String) {
 fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<String, Person>, sims: List<Sim>, sendState: MmsSendState?, meta: suspend (String) -> MessageMeta?, onRetry: () -> Unit, onCopy: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val info by produceState<MessageMeta?>(null, message.key) { value = meta(message.key) }
+    // A scheduled message that went late (SPEC §5.13: the phone was off at its time)
+    val late by produceState(false, message.key) { value = meta(ScheduledMessages.lateKey(message.key)) != null }
     val length = if (message.transport == Transport.SMS) SmsSender.length(message.text) else null
     fun name(address: String) = people[address]?.name?.let { "$it, ${formatAddress(context, address)}" } ?: formatAddress(context, address)
     val rows = buildList {
@@ -161,7 +164,7 @@ fun MessageDetailsSheet(message: Message, addresses: List<String>, people: Map<S
         if (message.own) {
             add(stringResource(R.string.label_to) to addresses.joinToString("\n") { name(it) })
             // A message sent again: when it went last, not when it was written
-            add(stringResource(R.string.label_sent_at) to dateTime(message.sent ?: message.date))
+            add(stringResource(R.string.label_sent_at) to dateTime(message.sent ?: message.date).let { if (late) stringResource(R.string.label_sent_late, it) else it })
         } else {
             add(stringResource(R.string.label_from) to name(message.sender ?: addresses.firstOrNull().orEmpty()))
             message.sent?.let { add(stringResource(R.string.label_sent_at) to dateTime(it)) }

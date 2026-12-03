@@ -115,7 +115,6 @@
     <!-- The composer, sending, message actions and details, Settings › Sending -->
     <string name="hint_text_message">Text message</string>
     <string name="content_description_send">Send</string>
-    <string name="label_counter">%1$d/%2$d</string>
     <string name="label_parts_counter">Parts: %1$d (%2$d/%3$d)</string>
     <string name="label_without_polish">Without Polish letters</string>
     <plurals name="content_description_parts">
@@ -384,6 +383,22 @@
     <string name="menu_show_as_bubble">Show as bubble</string>
     <string name="content_description_open_in_app">Open in the app</string>
     <string name="button_copy_code">Copy code</string>
+    <string name="button_schedule">Schedule</string>
+    <string name="content_description_schedule_send">Schedule send</string>
+    <string name="content_description_remove_schedule">Send now instead</string>
+    <string name="label_schedule_tomorrow">Tomorrow, %1$s</string>
+    <string name="label_schedule_day">%1$s, %2$s</string>
+    <string name="label_schedule_pick">Pick a date and time</string>
+    <string name="msg_time_passed">That time has passed. Pick another.</string>
+    <string name="label_scheduled_for">Scheduled: %1$s</string>
+    <string name="label_attachments_count">Attachments (%1$d)</string>
+    <string name="menu_edit">Edit</string>
+    <string name="menu_send_now">Send now</string>
+    <string name="menu_cancel_scheduled">Cancel sending</string>
+    <string name="msg_scheduled_cancelled">Scheduled message cancelled</string>
+    <string name="title_scheduled">Scheduled</string>
+    <string name="msg_scheduled_empty">No scheduled messages</string>
+    <string name="label_sent_late">%1$s (late)</string>
     <string name="label_rule_line">Rule: %1$s</string>
     <string name="label_rule_reason_unknown">unknown senders</string>
     <string name="label_rule_reason_names">sender names</string>

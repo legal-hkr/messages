@@ -2,6 +2,17 @@
 
 package sh.hnet.messages.ui.conversation
 
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
+import android.view.HapticFeedbackConstants
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import sh.hnet.messages.sms.SmsSender
+import androidx.compose.runtime.mutableStateOf
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
@@ -116,6 +127,11 @@ fun Composer(
     onChooseSim: (Sim) -> Unit,
     onDismissSimAsk: () -> Unit,
     modifier: Modifier = Modifier,
+    scheduleAt: Long? = null,
+    canSchedule: Boolean = false,
+    onSchedule: (Long) -> Unit = {},
+    onClearSchedule: () -> Unit = {},
+    onPastTime: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -129,6 +145,8 @@ fun Composer(
         // In a group every message is an MMS: there the field comes with an attachment, as the owner wanted it (review: it stood over every group's composer)
         val subjectShown = subject.text.isNotEmpty() || attachments.isNotEmpty() || (state.mms && state.send == GroupSend.ONE)
         if (!voiceMode && subjectShown) SubjectField(subject, state.limits, onFieldFocused, fieldStart)
+        // The time chosen in Send's schedule menu (SPEC §5.13), × sends now again
+        if (!voiceMode && scheduleAt != null) ScheduleChip(scheduleAt, onClearSchedule, fieldStart)
         // 8 dp on both sides of the field (owner, 1 Dec 2026: the SPEC's 4 dp at Attach looked uneven); at Send the ring is drawn in them, so nothing moves when it shows
         Row(verticalAlignment = Alignment.Bottom) {
             if (voiceMode) {
@@ -147,7 +165,7 @@ fun Composer(
                 else -> MessageField(field, state, onFieldFocused, onKeyboardImages, Modifier.weight(1f))
             }
             Spacer(Modifier.width(8.dp))
-            Trailing(state, sim, adding, voice != null, recording != null, field, subject, attachments, onMic, onStopRecording, onSend, onChooseSim, onDismissSimAsk)
+            Trailing(state, sim, adding, voice != null, recording != null, field, subject, attachments, onMic, onStopRecording, onSend, onChooseSim, onDismissSimAsk, scheduleAt, canSchedule && recording == null && voice == null, onSchedule, onPastTime)
         }
     }
 }
@@ -216,6 +234,10 @@ private fun Trailing(
     onSend: () -> Unit,
     onChooseSim: (Sim) -> Unit,
     onDismissSimAsk: () -> Unit,
+    scheduleAt: Long?,
+    canSchedule: Boolean,
+    onSchedule: (Long) -> Unit,
+    onPastTime: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -226,6 +248,7 @@ private fun Trailing(
         else -> TrailingMode.SEND
     }
     val send = stringResource(R.string.content_description_send)
+    val scheduleSaid = stringResource(R.string.content_description_schedule_send)
     val record = stringResource(R.string.content_description_record_voice)
     val stop = stringResource(R.string.content_description_stop_recording)
     val parts = state.counter?.parts ?: 1
@@ -244,6 +267,32 @@ private fun Trailing(
             addRoundRect(RoundRect(box, CornerRadius(corner.coerceAtMost(box.minDimension / 2))))
         }
     }
+    // Send's long press (SPEC §5.13): the schedule menu, as Calculator's keys watch it – the standard button and its press, its tap let go after a long one
+    val interactions = remember { MutableInteractionSource() }
+    var heldLong by remember { mutableStateOf(false) }
+    var scheduling by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val longPressMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+    val scheduleNow by rememberUpdatedState(canSchedule && mode == TrailingMode.SEND && state.canSend)
+    LaunchedEffect(interactions) {
+        interactions.interactions.collectLatest { interaction ->
+            // Every press starts afresh (review: a long press slid off left the next tap swallowed)
+            if (interaction is PressInteraction.Press) heldLong = false
+            if (interaction is PressInteraction.Press && scheduleNow) {
+                delay(longPressMillis)
+                heldLong = true
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                scheduling = true
+            }
+        }
+    }
+    // The exact count of what Send sends (SPEC-part-counter §4.4): the menu's header
+    val header = if (state.mms) {
+        if (state.mmsCount > 1) stringResource(R.string.label_mms_count, state.mmsCount) else stringResource(R.string.label_mms_badge)
+    } else {
+        val length = remember(field.text) { SmsSender.length(field.text.toString()) }
+        stringResource(R.string.label_parts_counter, length.parts, length.units, length.capacity) + if (state.counter?.withoutPolish == true) "\n" + stringResource(R.string.label_without_polish) else ""
+    }
     // A second tap meant for what the button was a moment ago (a double tap on Stop would send the note unheard) is let go (review)
     var changedAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(mode) { changedAt = SystemClock.uptimeMillis() }
@@ -257,6 +306,11 @@ private fun Trailing(
             val blocked = if (sim.blocked) stringResource(if (sim.problem == PhoneProblem.SIM_LOCKED) R.string.title_sim_locked else R.string.title_no_sim) else ""
             FilledIconButton(
                 onClick = {
+                    // The tap that ends a long press opened the menu: no send too
+                    if (heldLong) {
+                        heldLong = false
+                        return@FilledIconButton
+                    }
                     if (SystemClock.uptimeMillis() - changedAt < MODE_SETTLE_MS) return@FilledIconButton
                     when (mode) {
                         TrailingMode.MIC -> onMic()
@@ -271,12 +325,18 @@ private fun Trailing(
                     TrailingMode.SEND -> state.canSend && !sim.blocked && adding == 0
                 },
                 shape = shape,
+                interactionSource = interactions,
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = container, contentColor = content),
                 modifier = Modifier.size(48.dp).semantics {
+                    // TalkBack's way to the schedule menu (review: the long press was the only one)
+                    if (scheduleNow) onLongClick(label = scheduleSaid) {
+                        scheduling = true
+                        true
+                    }
                     contentDescription = when (mode) {
                         TrailingMode.MIC -> record
                         TrailingMode.STOP -> stop
-                        TrailingMode.SEND -> send
+                        TrailingMode.SEND -> if (scheduleAt != null) scheduleSaid else send
                     }
                     if (mode != TrailingMode.STOP) {
                         when {
@@ -300,7 +360,8 @@ private fun Trailing(
                     val icon = when (shown) {
                         TrailingMode.MIC -> R.drawable.ic_mic
                         TrailingMode.STOP -> R.drawable.ic_stop
-                        TrailingMode.SEND -> R.drawable.ic_send
+                        // A time chosen: Send schedules (SPEC §5.13)
+                        TrailingMode.SEND -> if (scheduleAt != null) R.drawable.ic_schedule_send else R.drawable.ic_send
                     }
                     Icon(painterResource(icon), contentDescription = null)
                 }
@@ -308,6 +369,7 @@ private fun Trailing(
         }
         if (mode == TrailingMode.SEND) MmsBadge(state, Modifier.align(Alignment.TopEnd))
         SendWithMenu(expanded = sim.asking, sim = sim, onChoose = onChooseSim, onDismiss = onDismissSimAsk)
+        ScheduleMenu(scheduling, header, onDismiss = { scheduling = false }, onChoose = onSchedule, onPast = onPastTime)
     }
 }
 
