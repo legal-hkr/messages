@@ -1,5 +1,7 @@
 package sh.hnet.messages.data
 
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,9 +18,9 @@ import sh.hnet.messages.provider.MessageStore
 class DeleteQueue(private val scope: CoroutineScope, private val store: MessageStore, private val database: MessagesDatabase, private val threadsDeleted: (List<Long>, Map<Long, String>) -> Unit = { _, _ -> }, private val deleted: () -> Unit = {}) {
     private val _waiting = MutableStateFlow<Set<String>?>(null)
 
-    /** When the waiting delete was asked for: a whole conversation loses only the messages it had then (review: one arriving during the Undo went too). */
+    /** The newest rows when the waiting delete was asked for, read as it is asked: a whole conversation loses only the messages it had then (review: one arriving during the Undo went too). */
     @Volatile
-    private var askedAt = 0L
+    private var asked: Deferred<MessageStore.Newest?>? = null
 
     /** The messages (keys) whose delete can still be undone. */
     val waiting: StateFlow<Set<String>?> = _waiting
@@ -31,7 +33,7 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
     fun delete(keys: Set<String>) {
         commit()
         _hidden.update { it + keys }
-        askedAt = System.currentTimeMillis()
+        asked = if (keys.any { it.startsWith(THREAD) }) scope.async(Dispatchers.IO) { runCatching { store.newest() }.getOrNull() } else null
         _waiting.value = keys
     }
 
@@ -44,14 +46,17 @@ class DeleteQueue(private val scope: CoroutineScope, private val store: MessageS
     /** Carries the waiting delete out. Safe to call when nothing waits. */
     fun commit() {
         val keys = _waiting.value ?: return
-        val upTo = askedAt
+        val newest = asked
+        asked = null
         _waiting.value = null
         // In the app's scope, not a screen's: the delete is done even when the page that asked for it is gone
         scope.launch(Dispatchers.IO) {
             try {
                 // Whole conversations ("thread:12", SPEC §5.10): their messages, draft and the app's flags go; their SIM stays, a setting of the person's
                 val threads = keys.filter { it.startsWith(THREAD) }.mapNotNull { it.removePrefix(THREAD).toLongOrNull() }
-                if (threads.isNotEmpty()) {
+                // Unread (the provider refused): nothing of the conversations goes rather than what came during the Undo
+                val upTo = if (threads.isNotEmpty()) newest?.await() else null
+                if (threads.isNotEmpty() && upTo != null) {
                     // Each thread's flags key, read before its messages go (a thread left empty is gone, and its participants with it)
                     val keyed = threads.map { it to Conversations.key(store.participants(it)) }.filter { it.second.isNotEmpty() }
                     // Their messages' own rows in the app's database too (an SMS id can come back; review)

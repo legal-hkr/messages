@@ -377,12 +377,21 @@ class MessageStore(private val context: Context) {
     }
 
     /** Deletes whole conversations (SPEC §5.10): each thread's messages up to [upTo] (one that came later stays, and keeps its conversation); the provider drops a thread with its last message. */
-    fun deleteThreads(threadIds: Collection<Long>, upTo: Long) {
+    fun deleteThreads(threadIds: Collection<Long>, upTo: Newest) {
         threadIds.forEach { id ->
-            resolver.delete(Telephony.Sms.CONTENT_URI, "thread_id = ? AND date <= ?", arrayOf(id.toString(), upTo.toString()))
-            // The MMS table keeps seconds
-            resolver.delete(Telephony.Mms.CONTENT_URI, "thread_id = ? AND date <= ?", arrayOf(id.toString(), (upTo / 1000).toString()))
+            resolver.delete(Telephony.Sms.CONTENT_URI, "thread_id = ? AND _id <= ?", arrayOf(id.toString(), upTo.sms.toString()))
+            resolver.delete(Telephony.Mms.CONTENT_URI, "thread_id = ? AND _id <= ?", arrayOf(id.toString(), upTo.mms.toString()))
         }
+    }
+
+    /**
+     * The newest SMS and MMS rows when a delete was asked for: what a whole conversation's delete takes, so a message arriving during its Undo stays. By row, not by date (owner's test: messages dated later than the delete – the demo set's, an MMS with its sender's clock ahead – stayed, and kept the conversation).
+     */
+    data class Newest(val sms: Long, val mms: Long)
+
+    fun newest(): Newest {
+        fun top(uri: Uri): Long = resolver.query(uri, arrayOf("_id"), null, null, "_id DESC")?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
+        return Newest(top(Telephony.Sms.CONTENT_URI), top(Telephony.Mms.CONTENT_URI))
     }
 
     /** Whether the user has written to [threadId] (a sent, outbox, failed or queued SMS, or a sent or outbox MMS): the blocking rules leave it alone (SPEC §5.11). Drafts don't count. */
@@ -426,10 +435,10 @@ class MessageStore(private val context: Context) {
     }
 
     /** The keys ("sms:12", "mms:7") of [threadId]'s messages up to [upTo]. */
-    fun messageKeys(threadId: Long, upTo: Long): List<String> {
+    fun messageKeys(threadId: Long, upTo: Newest): List<String> {
         val keys = ArrayList<String>()
-        resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND date <= ?", arrayOf(threadId.toString(), upTo.toString()), null)?.use { c -> while (c.moveToNext()) keys += "sms:${c.getLong(0)}" }
-        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND date <= ?", arrayOf(threadId.toString(), (upTo / 1000).toString()), null)?.use { c -> while (c.moveToNext()) keys += "mms:${c.getLong(0)}" }
+        resolver.query(Telephony.Sms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND _id <= ?", arrayOf(threadId.toString(), upTo.sms.toString()), null)?.use { c -> while (c.moveToNext()) keys += "sms:${c.getLong(0)}" }
+        resolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id"), "thread_id = ? AND _id <= ?", arrayOf(threadId.toString(), upTo.mms.toString()), null)?.use { c -> while (c.moveToNext()) keys += "mms:${c.getLong(0)}" }
         return keys
     }
 

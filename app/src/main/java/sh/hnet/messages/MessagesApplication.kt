@@ -103,7 +103,7 @@ class MessagesApplication : Application() {
     val deletes: DeleteQueue by lazy {
         DeleteQueue(appScope, store, database, threadsDeleted = { ids, keys ->
             appScope.launch(Dispatchers.IO) {
-                // A thread a message came into during the Undo stays (`deleteThreads(upTo)`): its notification is that message's (review)
+                // A thread a message came into during the Undo stays (`deleteThreads` takes the rows there were when it was asked): its notification is that message's (review)
                 val gone = ids.filter { runCatching { !store.hasMessages(it) }.getOrDefault(true) }
                 gone.forEach { MessageNotifications.cancelConversation(this@MessagesApplication, it, keepBubble = false) }
                 // A deleted conversation's scheduled messages go too (they would bring it back), by its people – a scheduled message's thread id may be stale (review)
