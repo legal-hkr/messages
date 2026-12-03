@@ -302,7 +302,7 @@ private fun Rect.transformed(pivot: Offset, scale: Float, offsetY: Float): Rect 
 )
 
 /**
- * The full-screen viewer (SPEC §5.7; Gallery's viewer): a pager over the conversation's pictures and videos, oldest left, kept by part; zoom by pinch and double tap; the chrome toggled by a tap together with the system bars; swipe down to close. Top bar: Back, who sent it and when, More (Copy picture, Open with). Floating toolbar: Save to gallery, Share, Show in conversation, Details, Delete message last in the error color (Undo). Videos play when their page settles, with Gallery's playback card above the toolbar.
+ * The full-screen viewer (SPEC §5.7; Gallery's viewer): a pager over the conversation's pictures and videos in the order it is given (the conversation: oldest left; Media and files: the grid's, newest first), kept by part; zoom by pinch and double tap; the chrome toggled by a tap together with the system bars; swipe down to close. Top bar: Back, who sent it and when, More (Copy picture, Open with). Floating toolbar: Save to gallery, Share, Show in conversation, Details, Delete message last in the error color (Undo). Videos play when their page settles, with Gallery's playback card above the toolbar.
  *
  * @param onLoaded A page's picture is drawn (the flight in hands over to it), with the still for the flight back
  * @param onRequestClose Asked first on closing: true when the host flies the page back into its bubble, else the viewer fades

@@ -230,9 +230,8 @@ fun MediaScreen(threadId: Long, onBack: () -> Unit, onOpenAt: (Long, String, Boo
                         messageScope = scope,
                     )
                 }
-                // The viewer's pages oldest first, a message's in their order
-                val pages = remember(state.media) { state.media.groupBy { it.messageId }.values.reversed().flatten() }
-                ViewerHost(start, pages, actions, onClose = { viewing = null })
+                // The viewer's pages in the grid's order, newest first – the next page is the next tile, as in Gallery (owner, 3 Dec 2026: they went the other way); the conversation's own viewer keeps the oldest left, as its messages
+                ViewerHost(start, state.media, actions, onClose = { viewing = null })
             }
         }
     }
