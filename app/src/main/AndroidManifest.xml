@@ -32,6 +32,10 @@
     <queries>
         <!-- Photos picked in the family's Gallery when it is there (its picker, as in the rest of the family) -->
         <package android:name="sh.hnet.gallery" />
+        <!-- Wireless emergency alerts' settings (Settings root): whichever cell broadcast app the phone has -->
+        <package android:name="com.android.cellbroadcastreceiver.module" />
+        <package android:name="com.google.android.cellbroadcastreceiver" />
+        <package android:name="com.android.cellbroadcastreceiver" />
         <!-- The tray's Camera and Video: shown only when an app takes the picture or the video (SPEC §4.4) -->
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
@@ -192,6 +196,16 @@
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>
                 <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- SMS the system refused (the default messaging app's broadcast): a full memory -->
+        <receiver
+            android:name=".sms.SmsRejectedReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_REJECTED" />
             </intent-filter>
         </receiver>
 

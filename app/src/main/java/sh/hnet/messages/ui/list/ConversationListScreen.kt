@@ -2,6 +2,10 @@
 
 package sh.hnet.messages.ui.list
 
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import sh.hnet.messages.notify.MessageNotifications
 import sh.hnet.messages.ui.conversation.scheduledTime
 import androidx.compose.ui.platform.LocalConfiguration
 import sh.hnet.messages.model.PhoneNumbers
@@ -314,9 +318,10 @@ private fun ListPage(
                     }
                     // With something pinned, the two parts are named (owner, 1 Dec 2026: Music's section headers – primary, titleLarge, 16 dp above and 8 below); without, no headers
                     if (pinned.isNotEmpty()) item(key = "header-pinned", contentType = "header") { SectionHeader(stringResource(R.string.title_pinned)) }
+                    // No item animation on the rows (Dialer's fix of its Recents, as the owner found it here too, 3 Dec 2026): with the list's stretch at its ends the animated rows lagged behind the headers, sliding off the bottom and back
                     // The pinned ones as plain rows under their header, a pin before the name (owner, 1 Dec 2026: with the headers the segmented group of SPEC §5.2.2 told nothing more)
                     items(pinned, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null && !blocked, onSwipe = swiped, modifier = Modifier.animateItem()) {
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null && !blocked, onSwipe = swiped) {
                             ConversationRowItem(
                                 row,
                                 selected = row.conversation.threadId in selectedIds,
@@ -327,7 +332,7 @@ private fun ListPage(
                     }
                     if (pinned.isNotEmpty() && others.isNotEmpty()) item(key = "header-recent", contentType = "header") { SectionHeader(stringResource(R.string.title_recent)) }
                     items(others, key = { it.conversation.threadId }, contentType = { "row" }) { row ->
-                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null && !blocked, onSwipe = swiped, modifier = Modifier.animateItem()) {
+                        SwipeableRow(row, display ?: DisplaySettings(), archive, enabled = !selecting && display != null && !blocked, onSwipe = swiped) {
                             ConversationRowItem(
                                 row,
                                 selected = row.conversation.threadId in selectedIds,
@@ -830,6 +835,27 @@ fun AttachmentKind.icon(): Int = when (this) {
 @Composable
 private fun PhoneCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    // The phone's memory full (LOGIKA §7, SPEC §5.18): first, as nothing comes in until it is fixed; gone when there is room again (read on every return)
+    val app = context.applicationContext as MessagesApplication
+    val memoryFull by app.memoryFull.collectAsStateWithLifecycle()
+    // Asked off the main thread (the storage service is a binder call; review)
+    var resumed by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumed++
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(memoryFull, resumed) {
+        if (memoryFull && withContext(Dispatchers.IO) { hasRoom(context) }) {
+            app.memoryFull.value = false
+            MessageNotifications.cancelMemoryFull(context)
+        }
+    }
+    if (memoryFull) {
+        ProblemCard(R.drawable.ic_storage, stringResource(R.string.title_memory_full), stringResource(R.string.msg_memory_full), modifier, action = stringResource(R.string.button_free_space), onAction = {
+            runCatching { context.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
+        })
+        return
+    }
     val signals by remember(context) { PhoneStateWatcher(context.applicationContext).signals() }.collectAsStateWithLifecycle(null)
     when (signals?.let(PhoneProblems::of)) {
         PhoneProblem.NO_SIM -> ProblemCard(R.drawable.ic_no_sim, stringResource(R.string.title_no_sim), stringResource(R.string.msg_no_sim), modifier)
@@ -846,6 +872,12 @@ private fun PhoneCard(modifier: Modifier = Modifier) {
         null -> Unit
     }
 }
+
+/** Room again for messages: anything that can be had above the system's own low reserve (`getAllocatableBytes` takes it off already; review: an own 10 % kept the card on a phone with gigabytes free), cached data the system would clear counting. */
+private fun hasRoom(context: Context): Boolean = runCatching {
+    val storage = context.getSystemService(android.os.storage.StorageManager::class.java) ?: return@runCatching false
+    storage.getAllocatableBytes(android.os.storage.StorageManager.UUID_DEFAULT) > 0
+}.getOrDefault(false)
 
 /** The system's connectivity panel, else its airplane mode page (Dialer's). */
 private fun openAirplaneSettings(context: Context) {

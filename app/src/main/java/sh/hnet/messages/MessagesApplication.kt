@@ -85,6 +85,9 @@ class MessagesApplication : Application() {
     /** The SIM each conversation sends with. */
     val sims: SimPicker by lazy { SimPicker(this) }
 
+    /** The system refused an SMS for want of room (LOGIKA §7): the list's card shows until a message comes in again or there is room. In memory only: after a restart the next refusal says it again. */
+    val memoryFull = MutableStateFlow(false)
+
     /** Scheduled messages and their alarms (SPEC §5.13). */
     val scheduled: ScheduledMessages by lazy { ScheduledMessages(this) }
 

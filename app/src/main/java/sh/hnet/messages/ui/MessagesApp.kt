@@ -2,6 +2,7 @@
 
 package sh.hnet.messages.ui
 
+import sh.hnet.messages.ui.settings.NotificationsScreen
 import sh.hnet.messages.ui.list.ScheduledScreen
 import sh.hnet.messages.MainActivity
 import sh.hnet.messages.ui.components.rememberDeleteWithUndo
@@ -373,6 +374,7 @@ fun MessagesApp(request: OpenRequest?) {
                             onOpenSending = { stack.add(Screen.SettingsSending) },
                             onOpenMms = { stack.add(Screen.SettingsMms) },
                             onOpenAppearance = { stack.add(Screen.SettingsAppearance) },
+                            onOpenNotifications = { stack.add(Screen.SettingsNotifications) },
                             onOpenBlocking = { stack.add(Screen.SettingsBlocking) },
                             onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
                             onOpenReset = { stack.add(Screen.SettingsReset) },
@@ -382,6 +384,7 @@ fun MessagesApp(request: OpenRequest?) {
                     entry<Screen.SettingsSending> { SendingScreen(onBack = back) }
                     entry<Screen.SettingsMms> { MmsScreen(onBack = back) }
                     entry<Screen.SettingsAppearance> { AppearanceScreen(onBack = back) }
+                    entry<Screen.SettingsNotifications> { NotificationsScreen(onBack = back) }
                     entry<Screen.SettingsBlocking> { BlockingScreen(onBack = back, onOpenList = { stack.add(Screen.SettingsBlockedNumbers) }, onOpenPrefixes = { stack.add(Screen.SettingsBlockingPrefixes) }, onOpenWords = { stack.add(Screen.SettingsBlockingWords) }) }
                     entry<Screen.SettingsBlockingPrefixes> { PrefixesScreen(onBack = back) }
                     entry<Screen.SettingsBlockingWords> { WordsScreen(onBack = back) }

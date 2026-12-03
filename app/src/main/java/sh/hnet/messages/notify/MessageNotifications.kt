@@ -50,6 +50,10 @@ object MessageNotifications {
     const val CHANNEL_FAILED = "failed"
     const val CHANNEL_FLASH = "flash"
 
+    /** The phone's problems that stop messages (LOGIKA §7: its memory full). */
+    const val CHANNEL_PROBLEMS = "problems"
+    private const val TAG_MEMORY = "memory"
+
     /** A flash message waiting for its window; its id is the message's. */
     private const val TAG_FLASH = "flash"
 
@@ -92,6 +96,7 @@ object MessageNotifications {
                 NotificationChannel(CHANNEL_MESSAGES, context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(CHANNEL_FAILED, context.getString(R.string.channel_failed), NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(CHANNEL_FLASH, context.getString(R.string.channel_flash), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CHANNEL_PROBLEMS, context.getString(R.string.channel_problems), NotificationManager.IMPORTANCE_HIGH),
             ),
         )
     }
@@ -296,6 +301,26 @@ object MessageNotifications {
         context.getSystemService(NotificationManager::class.java).cancel(TAG_FLASH, id.hashCode())
     }
 
+
+        /** The phone's memory is full (LOGIKA §7: the system refused an SMS): said once until it is cleared, a tap opening the system's storage page. */
+    fun showMemoryFull(context: Context) {
+        val open = PendingIntent.getActivity(context, 0, Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = Notification.Builder(context, CHANNEL_PROBLEMS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.title_memory_full))
+            .setContentText(context.getString(R.string.msg_memory_full))
+            .setStyle(Notification.BigTextStyle().bigText(context.getString(R.string.msg_memory_full)))
+            .setCategory(Notification.CATEGORY_ERROR)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(TAG_MEMORY, 0, notification)
+    }
+
+    fun cancelMemoryFull(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(TAG_MEMORY, 0)
+    }
 
     /** A received SMS the provider wouldn't take (storage full, a broken database): its sender and text, so it isn't lost silently (LOGIKA D1). */
     fun showNotStored(context: Context, address: String, text: String) {

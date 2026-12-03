@@ -52,6 +52,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     Log.e(TAG, "Couldn't store a received SMS: ${e.javaClass.simpleName}")
                     null
                 }
+                // One came in: the memory had room after all
+                // The notification too when the flag went with an earlier process (review)
+                if (threadId != null) {
+                    app.memoryFull.value = false
+                    MessageNotifications.cancelMemoryFull(app)
+                }
                 if (threadId == null) {
                     // Not in the provider: the notification keeps the sender and the text, so the message isn't lost silently
                     MessageNotifications.showNotStored(app, address, body)

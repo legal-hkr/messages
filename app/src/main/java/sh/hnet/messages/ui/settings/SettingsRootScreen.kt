@@ -17,10 +17,10 @@ import sh.hnet.messages.ui.components.SettingsNavigationRow
 import sh.hnet.messages.ui.components.SettingsPage
 
 /**
- * The Settings root (opened from the list's app menu, so with Back), grouped as the family's (handoff review, 29 Nov 2026): the app's own group, then App (the default messaging app as Dialer's Default phone app row, Language) and Data (Reset) with headers, then About on its own. Sending, MMS, Notifications, Blocking, Backup and the emergency alerts join with their stages.
+ * The Settings root (opened from the list's app menu, so with Back), grouped as the family's (handoff review, 29 Nov 2026): the app's own group (Sending, MMS, Display, Notifications, Blocking, Wireless emergency alerts), then App (the default messaging app as Dialer's Default phone app row, Language) and Data (Reset) with headers, then About on its own. Backup and restore joins with its stage.
  */
 @Composable
-fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms: () -> Unit, onOpenAppearance: () -> Unit, onOpenBlocking: () -> Unit, onOpenLanguage: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
+fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms: () -> Unit, onOpenAppearance: () -> Unit, onOpenNotifications: () -> Unit, onOpenBlocking: () -> Unit, onOpenLanguage: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val version = BuildConfig.VERSION_NAME.removePrefix("v")
     val language = appLanguages.firstOrNull { it.tag == currentLanguageTag(context) } ?: appLanguages.first()
@@ -30,6 +30,7 @@ fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms:
         defaultApp = Access.defaultSmsLabel(context)
         onPauseOrDispose { }
     }
+    val alerts = remember { emergencyAlerts(context) }
     SettingsPage(title = stringResource(R.string.title_settings), onBack = onBack) {
         SettingsGroup {
             row { shapes ->
@@ -42,7 +43,18 @@ fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms:
                 SettingsNavigationRow(shapes, R.drawable.ic_palette, stringResource(R.string.title_display), stringResource(R.string.desc_display), onClick = onOpenAppearance)
             }
             row { shapes ->
+                SettingsNavigationRow(shapes, R.drawable.ic_notifications, stringResource(R.string.title_notifications), stringResource(R.string.desc_notifications_settings), onClick = onOpenNotifications)
+            }
+            row { shapes ->
                 SettingsNavigationRow(shapes, R.drawable.ic_block, stringResource(R.string.title_blocking), stringResource(R.string.desc_blocking), onClick = onOpenBlocking)
+            }
+            // Wireless emergency alerts: the system's own app and its settings (cell broadcasts are out of this app's reach), only where the phone has it
+            alerts?.let { intent ->
+                row { shapes ->
+                    SettingsLinkRow(shapes, R.drawable.ic_emergency_heat, stringResource(R.string.label_emergency_alerts), stringResource(R.string.desc_emergency_alerts)) {
+                        runCatching { context.startActivity(intent) }
+                    }
+                }
             }
         }
         SettingsGroup(stringResource(R.string.title_settings_group_app)) {
@@ -65,3 +77,9 @@ fun SettingsRootScreen(onBack: () -> Unit, onOpenSending: () -> Unit, onOpenMms:
         }
     }
 }
+
+/** The system's wireless emergency alerts settings (the cell broadcast app: AOSP's module, its platform build, or Google's), or null when the phone has none of them. */
+private fun emergencyAlerts(context: android.content.Context): android.content.Intent? =
+    listOf("com.android.cellbroadcastreceiver.module", "com.google.android.cellbroadcastreceiver", "com.android.cellbroadcastreceiver")
+        .map { android.content.Intent().setClassName(it, "com.android.cellbroadcastreceiver.CellBroadcastSettings") }
+        .firstOrNull { intent -> runCatching { context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.ResolveInfoFlags.of(0)) != null }.getOrDefault(false) }

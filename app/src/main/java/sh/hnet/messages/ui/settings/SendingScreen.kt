@@ -85,7 +85,7 @@ fun SendingScreen(onBack: () -> Unit) {
         }
         SettingsGroup {
             row { shapes ->
-                SettingsLinkRow(shapes, R.drawable.ic_call, stringResource(R.string.label_quick_responses)) {
+                SettingsLinkRow(shapes, R.drawable.ic_quickreply, stringResource(R.string.label_quick_responses)) {
                     try {
                         context.startActivity(Intent(TelecomManager.ACTION_SHOW_RESPOND_VIA_SMS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } catch (_: ActivityNotFoundException) {
