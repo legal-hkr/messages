@@ -1,4 +1,10 @@
 v0.1.0
 
-In development:
-- The app’s frame and the first settings pages
+First version:
+- Conversations with pinning, archiving, muting, search and Undo
+- SMS and MMS: pictures, videos, voice notes, contacts and files; group MMS
+- Notifications with Reply, Mark as read and Copy code; bubbles
+- Scheduled messages, one-time codes, reactions from iPhones
+- Two SIMs, blocking rules and a Blocked folder, blocked numbers
+- Backup of settings, drafts and scheduled messages
+- No Internet access

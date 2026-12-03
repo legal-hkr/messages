@@ -1,0 +1,34 @@
+Wiadomości to prywatna aplikacja do SMS-ów i MMS-ów na Androida. Działa jako domyślna aplikacja do SMS-ów i przechowuje wiadomości tam, gdzie telefon: w systemowej pamięci wiadomości. Nie ma dostępu do Internetu: MMS-y są wysyłane przez wbudowaną usługę operatora, a kody jednorazowe i linki są rozpoznawane w telefonie. Bez własnego konta, reklam i analityki.
+
+Rozmowy:
+- Przypięte i ostatnie rozmowy, liczba nieprzeczytanych, szkice i zaplanowane wiadomości na liście
+- Przypinanie, archiwizowanie, wyciszanie, oznaczanie jako przeczytane lub nieprzeczytane; archiwizowanie i usuwanie przesunięciem, z możliwością cofnięcia
+- Wyszukiwanie we wszystkich wiadomościach albo w jednej rozmowie, z przejściem do znalezionej wiadomości
+- Zdjęcia, filmy i pliki rozmowy w jednym miejscu
+
+Rozmowa:
+- Dymki wiadomości pogrupowane według nadawcy, stan wysłania i doręczenia, ponowne wysłanie jednym dotknięciem
+- Aktywne linki, numery telefonów i daty
+- Reakcje z iPhone’ów i Wiadomości Google pokazane na wiadomości, której dotyczą
+- Kopiowanie, udostępnianie, przekazywanie, szczegóły wiadomości; blokowanie nieznanego numeru albo dodanie go do kontaktów
+
+Pisanie:
+- MMS-y ze zdjęciami, filmami, wizytówkami, plikami i nagraniami głosowymi z aplikacji
+- Zdjęcia dopasowane do limitów operatora, z wyborem rozmiaru
+- Grupowy MMS albo osobna wiadomość do każdej osoby
+- Wiadomości zaplanowane: przytrzymanie przycisku „Wyślij”
+- Opcjonalny licznik znaków i części oraz wysyłanie bez polskich znaków
+- Udostępnianie z innych aplikacji, także od razu do rozmowy
+
+Powiadomienia:
+- Osobne powiadomienie dla każdej rozmowy z przyciskami „Odpowiedz”, „Oznacz jako przeczytane” i „Kopiuj kod”
+- Rozmowy jako dymki
+- Wiadomości flash we własnym oknie
+
+A także:
+- Dwie karty SIM: karta wybrana dla rozmowy i widoczna przy niej
+- Reguły blokowania nieznanych nadawców, nadawców z nazwą, numerów skróconych, prefiksów, krajów i słów, z folderem „Zablokowane”, który może być czyszczony po 30 dniach
+- Systemowa lista zablokowanych numerów, wspólna z aplikacją telefonu
+- Kopia zapasowa ustawień, reguł blokowania, zablokowanych numerów, szkiców i zaplanowanych wiadomości w wybranym pliku
+- Język polski lub angielski, niezależnie od języka systemu
+- Wygląd Material 3 Expressive w kolorach systemu

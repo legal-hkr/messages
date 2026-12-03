@@ -1,0 +1,10 @@
+v0.1.0
+
+Pierwsza wersja:
+- Rozmowy z przypinaniem, archiwizowaniem, wyciszaniem i wyszukiwaniem
+- SMS i MMS: zdjęcia, filmy, nagrania głosowe, kontakty i pliki; grupowe MMS-y
+- Powiadomienia z odpowiedzią, oznaczaniem jako przeczytane i kopiowaniem kodu; dymki
+- Wiadomości zaplanowane, kody jednorazowe, reakcje z iPhone’ów
+- Dwie karty SIM, reguły blokowania z folderem „Zablokowane”, zablokowane numery
+- Kopia zapasowa ustawień, szkiców i zaplanowanych wiadomości
+- Bez dostępu do Internetu

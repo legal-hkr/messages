@@ -1,0 +1,34 @@
+Messages is a private SMS and MMS app for Android. It becomes the default SMS app and keeps your messages where the phone keeps them, in the system’s own storage. It has no access to the Internet: MMS messages go through the phone’s built-in carrier service, and one-time codes and links are recognized on the phone. No account of its own, no ads and no analytics.
+
+Conversations:
+- Pinned and recent conversations, unread counts, drafts and scheduled messages in the list
+- Pin, archive, mute, mark as read or unread; swipe to archive or delete, with Undo
+- Search in every message or in one conversation, opening the message found
+- Media and files of a conversation in one place
+
+A conversation:
+- Grouped bubbles with sent and delivered states, and a tap to send a failed message again
+- Links, phone numbers and dates you can tap
+- Reactions from iPhones and Google Messages shown on the message they belong to
+- Copy, share, forward, message details; block or add an unknown number to contacts
+
+Writing:
+- MMS with pictures, videos, contact cards, files and voice notes recorded in the app
+- Pictures sized for the carrier, with a choice of size
+- Group MMS, or a separate message for each person
+- Scheduled messages: touch and hold Send
+- An optional part counter, and sending without Polish letters
+- Sharing from other apps, also straight to a conversation
+
+Notifications:
+- Each conversation’s notification with Reply, Mark as read and Copy code
+- Conversations as bubbles
+- Flash SMS in a window of their own
+
+And also:
+- Two SIMs: the SIM chosen per conversation and shown with it
+- Blocking rules for unknown senders, sender names, short codes, prefixes, countries and words, with a Blocked folder that can be emptied after 30 days
+- The system’s blocked numbers, shared with the phone app
+- Backup and restore of settings, blocking rules, blocked numbers, drafts and scheduled messages to a file you choose
+- English or Polish, independent of the system language
+- Material 3 Expressive design with your phone’s colors
