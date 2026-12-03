@@ -1,0 +1,4 @@
+v0.1.1
+
+Fixes:
+- In “Media and files”, swiping in the viewer now follows the grid: the next picture is the next tile, from newest to oldest

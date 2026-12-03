@@ -1,0 +1,4 @@
+v0.1.1
+
+Poprawki:
+- W widoku „Multimedia i pliki” przesuwanie w podglądzie jest zgodne z siatką: kolejne zdjęcie to kolejny kafelek, od najnowszego do najstarszego

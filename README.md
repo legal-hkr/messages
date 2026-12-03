@@ -2,7 +2,7 @@
 
 A private SMS and MMS app for Android: conversations with pinning, archive and search, MMS with pictures, videos and voice notes, group MMS, scheduled messages, one-time codes, reactions from iPhones, bubbles, two SIMs, blocking rules with a Blocked folder, backup, and no Internet access.
 
-**Current version**: v0.1.0
+**Current version**: v0.1.1
 
 Source code and releases: [git.hnet.sh/hkr/messages](https://git.hnet.sh/hkr/messages)
 
